@@ -1,0 +1,26 @@
+{
+  "member": "proteins",
+  "endpoint": "http://127.0.0.1:7911/query",
+  "status": "fixture",
+  "restrictions": [
+    {
+      "id": "rate",
+      "type": "RateRestriction",
+      "metric": "requestsPerWindow",
+      "maxValue": 200,
+      "windowDuration": "PT1S",
+      "unit": "COUNT",
+      "scope": "PerClientIP",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 429,
+      "retryAfterHint": "PT1S",
+      "httpSignalHeader": "retry-after",
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "A described rate limit, which the local store does not enforce."
+  ],
+  "sources": []
+}

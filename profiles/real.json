@@ -1,0 +1,7 @@
+{
+  "id": "real",
+  "label": "The real endpoints",
+  "description": "For live endpoints (the realworld suite): nothing is emulated, and the endpoints enforce their own policies. Their known policies (the policy of each upstream in the endpoints file) are described, not enforced: in the service description of advertised endpoints that the proxy generates, and as VoRD files on the admin port for the provided mode.",
+  "describeUpstreamPolicy": true,
+  "restrictions": []
+}

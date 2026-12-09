@@ -1,0 +1,22 @@
+{
+  "member": "orthodb",
+  "endpoint": "https://sparql.orthodb.org/sparql/",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "Virtuoso. As a target, it sends one SERVICE request per binding, in parallel (catalogue query 19).",
+    "A third-party paper (Sima et al., F1000Research 8:1822, 2020) gives a 100 s timeout for this endpoint; not the operator's, and possibly out of date, so not described.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 502 (nginx), directly and through the proxy. Comunica continues without a description, because the URL ends in /sparql/."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "Sima et al., Semantic integration and enrichment of heterogeneous biological databases, F1000Research 8:1822 (v2, 2020)",
+      "retrieved": "2026-11-27"
+    }
+  ]
+}

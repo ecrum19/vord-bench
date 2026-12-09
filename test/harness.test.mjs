@@ -173,7 +173,7 @@ describe('engine generation', () => {
 
 describe('suites', () => {
   it('lists the suites', () => {
-    assert.deepEqual(listSuites(), [ 'watdiv' ]);
+    assert.deepEqual(listSuites(), [ 'realworld', 'realworld-offline', 'watdiv' ]);
   });
 
   it('loads the presets of the watdiv suite with the settings of the earlier configs', () => {
@@ -182,7 +182,9 @@ describe('suites', () => {
     assert.deepEqual(full.profiles, [ 'P0-none', 'P1-rate', 'P2-burst', 'P3-truncate', 'P4-concurrency', 'P5-timeout', 'P6-combined', 'P7-mixed', 'P8-unadvertised' ]);
     assert.deepEqual(full.engines, [ 'A-naive', 'B-backoff', 'Bp-backoff-eager', 'C-vord-http', 'D-vord-full' ]);
     assert.deepEqual({ replications: full.replications, timeoutMs: full.timeoutMs, warmup: full.warmup, pauseMs: full.pauseMs, maxMemoryMb: full.maxMemoryMb, trace: full.trace },
-      { replications: 3, timeoutMs: 300_000, warmup: true, pauseMs: 200, maxMemoryMb: 4096, trace: false });
+      { replications: 3, timeoutMs: 300_000, warmup: true, pauseMs: 200, maxMemoryMb: 11_264, trace: false });
+    // The regression preset keeps the 4 GB heap of full-2, which it is compared with.
+    assert.equal(loadSuite('watdiv', 'regression').maxMemoryMb, 4096);
     assert.deepEqual(full.queries.templates, []);
     assert.deepEqual(full.endpoints.users, { port: 3001, upstream: 'http://oxigraph-users:7878/query' });
     const smoke = loadSuite('watdiv', 'smoke');
@@ -197,7 +199,7 @@ describe('suites', () => {
 
   it('explains unknown and planned suites and presets', () => {
     assert.throws(() => loadSuite('fedshop'), /planned but not implemented yet \(phase 3/u);
-    assert.throws(() => loadSuite('nope'), /Unknown suite nope; available: watdiv/u);
+    assert.throws(() => loadSuite('nope'), /Unknown suite nope; available: realworld, realworld-offline, watdiv/u);
     assert.throws(() => loadSuite('watdiv', 'nope'), /Unknown preset nope of suite watdiv/u);
   });
 });
@@ -279,6 +281,7 @@ describe('request recording', () => {
       { host: 'b:2', kind: 'query' },
     ]), {
       total: 4, queries: 3, serviceDescriptions: 1, byStatus: { 200: 2, 429: 1, pending: 1 }, byHost: { 'a:1': 2, 'b:2': 2 },
+      byHostStatus: { 'a:1': { 200: 1, 429: 1 }, 'b:2': { 200: 1, pending: 1 }},
     });
   });
 

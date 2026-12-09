@@ -1,0 +1,19 @@
+{
+  "member": "oma",
+  "endpoint": "https://sparql.omabrowser.org/sparql/",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "Virtuoso. Answers 301 to /sparql without the trailing slash.",
+    "Answers 400 'Too many arguments for standard built-in function' to UniProt's large SERVICE calls (catalogue queries 117, 118).",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (4 KB) answered 200. Its sd:endpoint values (http://sparql.omabrowser.org/sparql, an internal http://virtuoso:8890/sparql, and -auth variants) are on named subjects, which Comunica ignores.",
+    "No published usage policy found (sparql.omabrowser.org explorer, OMA REST API schema, pyomabrowser templates)."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    }
+  ]
+}

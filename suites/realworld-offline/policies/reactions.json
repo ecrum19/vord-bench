@@ -1,0 +1,10 @@
+{
+  "member": "reactions",
+  "endpoint": "http://127.0.0.1:7912/query",
+  "status": "fixture",
+  "restrictions": [],
+  "observations": [
+    "No known policy: nothing is described."
+  ],
+  "sources": []
+}

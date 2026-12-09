@@ -1,0 +1,34 @@
+{
+  "member": "rhea",
+  "endpoint": "https://sparql.rhea-db.org/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 2700,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "Answered 503 'Too many concurrent queries' when OrthoDB's Virtuoso sent one SERVICE request per binding in parallel (catalogue query 19). The limit is not known, so it is not described.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (217 KB) answered 200."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "Rhea SPARQL endpoint, front page (About): 'The query timeout is 45 minutes'",
+      "retrieved": "2026-11-27",
+      "url": "https://sparql.rhea-db.org/"
+    }
+  ]
+}

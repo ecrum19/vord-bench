@@ -1,0 +1,89 @@
+{
+  "name": "realworld",
+  "description": "The SIB federated query catalogue on the live public endpoints, in the wild (PLAN-REALWORLD.md): one condition (the endpoints' own policies), baseline and VoRD-aware Comunica, and three query set-ups (endpoint-side, client-side with SERVICE, client-side without SERVICE), in one pass. Each campaign keeps everything about its runs in results/<name>/ (see harness/lib/campaign.mjs).",
+  "size": "small",
+  "campaign": true,
+  "comunicaDir": "../comunica-vord-ed710f35f1",
+  "comunicaCommit": "ed710f35f160ff94935cefd05e8c772820d2d469",
+  "proxy": {
+    "baseUrl": "http://localhost",
+    "adminUrl": "http://localhost:3299",
+    "endpointsFile": "suites/realworld/endpoints.json",
+    "managed": true
+  },
+  "queries": {
+    "reader": "catalogue",
+    "lockFile": "suites/realworld/catalogue.lock.json"
+  },
+  "sources": { "strategy": "setups" },
+  "groundTruth": { "strategy": "reference" },
+  "profiles": [ "real" ],
+  "baselineEngine": "B-backoff",
+  "contact": {
+    "file": "suites/realworld/contact.json",
+    "example": "suites/realworld/contact.example.json"
+  },
+  "engineContext": {
+    "@comunica/bus-http:http-retry-count": 5
+  },
+  "defaultPreset": "full",
+  "presetDefaults": {
+    "setups": [ "endpoint-side", "client-service", "client-no-service" ],
+    "engines": [ "B-backoff", "D-vord-full" ],
+    "sets": [ "core", "empty", "rescue" ],
+    "replications": 1,
+    "timeouts": {
+      "endpoint-side": 600000,
+      "client-service": 600000,
+      "client-no-service": null
+    },
+    "slowQuery": { "endpointSideSeconds": 60, "timeoutMs": 1800000 },
+    "maxRequests": {
+      "client-service": 20000,
+      "client-no-service": 250000
+    },
+    "stallMs": 1800000,
+    "cooldowns": {
+      "defaultMs": 5000,
+      "hosts": {
+        "query.wikidata.org": 60000,
+        "sparql.uniprot.org": 10000
+      }
+    },
+    "referenceTimeoutMs": 900000,
+    "seed": 1,
+    "saveAnswers": true,
+    "trace": true,
+    "pauseMs": 0
+  },
+  "presets": {
+    "full": {
+      "description": "Everything, in one pass: the three set-ups with both engines, on all 63 queries. The endpoint-side runs of VoRD-aware Comunica are the control of decision 6."
+    },
+    "endpoint-side": {
+      "description": "Only endpoint-side federation, with both engines (the VoRD-aware runs are the control of decision 6).",
+      "setups": [ "endpoint-side" ]
+    },
+    "service": {
+      "description": "Only client-side federation with SERVICE, with both engines.",
+      "setups": [ "client-service" ]
+    },
+    "no-service": {
+      "description": "Only client-side federation without SERVICE, with both engines: capped at 250,000 requests per run, without a time limit.",
+      "setups": [ "client-no-service" ]
+    },
+    "control": {
+      "description": "The control of decision 6: endpoint-side federation with VoRD-aware Comunica only. Compare it with the baseline's endpoint-side runs in the same campaign (same --name).",
+      "setups": [ "endpoint-side" ],
+      "engines": [ "D-vord-full" ]
+    },
+    "references": {
+      "description": "Only the reference of every query: one direct endpoint-side request per query, without engine runs.",
+      "referencesOnly": true
+    },
+    "pilot": {
+      "description": "The pilot (PLAN-REALWORLD.md, step 6): 6 core queries, 2 light, 2 medium and 2 heavy, together using UniProt, Rhea, EMI, Bgee, OMA and both Wikidata endpoints, with both engines and all three set-ups.",
+      "queries": [ "38", "017", "13", "001", "53", "emi#examples013" ]
+    }
+  }
+}

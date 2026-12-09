@@ -1,0 +1,12 @@
+{
+  "member": "idsm-wikidata",
+  "endpoint": "https://idsm.elixir-czech.cz/sparql/endpoint/wikidata",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "The operator's deployment configuration sets no timeout for this endpoint; the engine's default (1000 s) is inferred from its source, so it is not described.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 200 with an empty body, as idsm-chebi does: Comunica reads it as an empty RDF document unless its source is typed."
+  ],
+  "sources": []
+}

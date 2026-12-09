@@ -1,0 +1,5 @@
+{
+  "description": "A synthetic contact: the offline check only sends requests to local stores.",
+  "url": "https://github.com/ecrum19/vord-bench",
+  "email": "vord-bench@example.org"
+}

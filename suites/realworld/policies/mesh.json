@@ -1,0 +1,53 @@
+{
+  "member": "mesh",
+  "endpoint": "https://id.nlm.nih.gov/mesh/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "rate",
+      "type": "RateRestriction",
+      "metric": "requestsPerWindow",
+      "maxValue": 500,
+      "windowDuration": "PT1M",
+      "unit": "COUNT",
+      "scope": "PerClientIP",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "retryAfterHint": "PT30S",
+      "evidence": "documented"
+    },
+    {
+      "id": "results",
+      "type": "ResultSizeRestriction",
+      "metric": "resultBindings",
+      "maxValue": 1000,
+      "unit": "COUNT",
+      "scope": "PerRequest",
+      "enforcement": "TruncateResult",
+      "hardRestriction": true,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "Returned its service description as text/plain instead of results to UniProt's server-side SERVICE call (catalogue query 90).",
+    "Requests over 500 per minute are not served, and service resumes after 30 s (no status code documented). SELECT returns at most 1,000 results per request (the limit parameter; page with offset); CONSTRUCT at most 10,000 triples.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (1 KB) answered 200."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "MeSH RDF, Acceptable Use Policy (updated 2026-08-13)",
+      "retrieved": "2026-11-27",
+      "url": "https://hhs.github.io/meshrdf/acceptable-use-policy"
+    },
+    {
+      "source": "MeSH RDF, SPARQL and URI Requests",
+      "retrieved": "2026-11-27",
+      "url": "https://hhs.github.io/meshrdf/sparql-and-uri-requests"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "member": "swisslipids",
+  "endpoint": "https://beta.sparql.swisslipids.org/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 2700,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "RDF4J (beta). Breaks long result streams part way (catalogue queries 26 and 7).",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (145 KB) answered 200. It names the production endpoint https://sparql.swisslipids.org/sparql on a named subject, which Comunica ignores, so Comunica queries the beta endpoint it was given."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "SwissLipids SPARQL endpoint (beta), front page (About): 'The query timeout is 45 minutes'",
+      "retrieved": "2026-11-27",
+      "url": "https://beta.sparql.swisslipids.org/"
+    }
+  ]
+}

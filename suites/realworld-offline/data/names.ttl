@@ -1,0 +1,9 @@
+@prefix up: <http://example.org/up#> .
+@prefix ex: <http://example.org/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:C1 rdfs:label "alpha"@en .
+ex:C2 rdfs:label "beta"@en .
+ex:C3 rdfs:label "gamma"@en .
+# Also matches a pattern of the proteins' part, which only matters without SERVICE.
+ex:P1 rdfs:label "one"@en ; up:mnemonic "P1_ALIAS" .

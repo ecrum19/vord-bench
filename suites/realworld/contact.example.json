@@ -1,0 +1,5 @@
+{
+  "description": "Copy to contact.json (which git ignores) and fill in. The benchmark identifies itself to the live endpoints with this contact: in the User-Agent of every engine (vord-bench/<version> (+<url>; <email>)), and as the client contact of VoRD-aware Comunica. Wikimedia's User-Agent policy requires contact information.",
+  "url": "https://github.com/ecrum19/vord-bench",
+  "email": "someone@example.org"
+}

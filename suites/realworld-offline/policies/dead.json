@@ -1,0 +1,10 @@
+{
+  "member": "dead",
+  "endpoint": "http://127.0.0.1:7919/query",
+  "status": "fixture",
+  "restrictions": [],
+  "observations": [
+    "Nothing listens at this address."
+  ],
+  "sources": []
+}

@@ -5,3 +5,4 @@ engines/generated/
 results/
 .env
 .DS_Store
+suites/realworld/contact.json

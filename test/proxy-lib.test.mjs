@@ -128,7 +128,7 @@ describe('profiles', () => {
   it('loads all profiles in the repository', () => {
     assert.deepEqual([ ...profiles.keys() ].filter(id => !id.startsWith('archetype-')), [
       'P0-none', 'P1-rate', 'P2-burst', 'P3-truncate', 'P4-concurrency', 'P5-timeout', 'P6-combined', 'P7-mixed', 'P8-unadvertised',
-      'restrictive', 'restrictive-s2', 'restrictive-s3', 'simple', 'simple-s2', 'simple-s3',
+      'real', 'restrictive', 'restrictive-s2', 'restrictive-s3', 'simple', 'simple-s2', 'simple-s3',
     ]);
   });
 
@@ -180,7 +180,7 @@ describe('profiles', () => {
     assert.deepEqual(enforcementPlan([]), {
       rates: [], concurrency: undefined, timeoutMs: undefined, timeoutStatus: 503, timeoutDegrades: false,
       timeoutRestriction: undefined, resultLimit: undefined, resultReject: false, resultStatus: 413, resultSilent: false,
-      budget: undefined, identification: [],
+      budget: undefined, identification: [], requestMethods: [],
     });
   });
 });

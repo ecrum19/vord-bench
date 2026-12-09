@@ -15,9 +15,13 @@ export const RESTRICTION_TYPES = new Set([
   'ConcurrentRequestsRestriction',
   'ResponseTimeRestriction',
   'IdentificationRestriction',
+  'RequestMethodRestriction',
 ]);
 
 export const IDENTIFICATION_FORMATS = new Set([ 'EmailAddress', 'ProductWithContact' ]);
+
+// The ways of sending a query (VoRD request methods): a GET, a URL-encoded POST, or a POST with the query as its body.
+export const REQUEST_METHODS = new Set([ 'QueryViaGet', 'QueryViaUrlEncodedPost', 'QueryViaDirectPost' ]);
 
 // Emulation parameters that the proxy uses but does not advertise, per restriction type.
 const EMULATION_KEYS = {
@@ -29,6 +33,7 @@ const EMULATION_KEYS = {
   ResponseTimeRestriction: [ 'degradedState' ],
   ServerLoadRestriction: [],
   IdentificationRestriction: [],
+  RequestMethodRestriction: [],
 };
 
 export const ENFORCEMENTS = new Set([
@@ -121,6 +126,10 @@ export function validateProfile(profile, source = profile.id, archetypes = new M
   if (typeof profile.id !== 'string' || !/^[\w-]+$/u.test(profile.id)) {
     throw new Error(`${source}: profile id must be a URL-safe string`);
   }
+  if (profile.describeUpstreamPolicy &&
+    (profile.restrictions?.length > 0 || profile.endpoints || profile.mix)) {
+    throw new Error(`${source}: a profile that describes the upstreams' policies cannot list restrictions of its own`);
+  }
   const lists = [ profile.restrictions ?? [], ...Object.values(profile.endpoints ?? {}) ];
   for (const restrictions of lists) {
     for (const restriction of restrictions) {
@@ -182,6 +191,12 @@ export function validateRestriction(restriction, source) {
     throw new Error(`${source}/${restriction.id}: identification restrictions need an identificationHeader and ` +
       `an identificationFormat (${[ ...IDENTIFICATION_FORMATS ].join(' or ')})`);
   }
+  if (restriction.type === 'RequestMethodRestriction' && (!Array.isArray(restriction.allowedRequestMethods) ||
+    restriction.allowedRequestMethods.length === 0 ||
+    !restriction.allowedRequestMethods.every(method => REQUEST_METHODS.has(method)))) {
+    throw new Error(`${source}/${restriction.id}: request method restrictions need allowedRequestMethods, a list of ` +
+      `${[ ...REQUEST_METHODS ].join(', ')}`);
+  }
   if (restriction.type === 'CostModelRestriction' && restriction.metric === 'costUnitsPerWindow' &&
     (!restriction.windowDuration || !restriction.costModel)) {
     throw new Error(`${source}/${restriction.id}: usage budgets need a windowDuration and a costModel`);
@@ -202,6 +217,10 @@ export function validateRestriction(restriction, source) {
  * @returns {object[]}
  */
 export function restrictionsFor(profile, endpointName) {
+  if (profile.describeUpstreamPolicy) {
+    // Such a profile emulates nothing: the upstreams enforce their own policies.
+    return [];
+  }
   if (profile.endpoints) {
     return profile.endpoints[endpointName] ?? [];
   }
@@ -209,6 +228,23 @@ export function restrictionsFor(profile, endpointName) {
     throw new Error(`Profile ${profile.id} is a mix, which must first be resolved for the endpoints of a suite`);
   }
   return profile.restrictions ?? [];
+}
+
+/**
+ * The restrictions that are described for an endpoint, in its service description or in a VoRD file.
+ * - A profile with describeUpstreamPolicy describes the published policy of the endpoint's upstream (live endpoints),
+ *   which the upstream enforces itself; the proxy emulates nothing.
+ * - Otherwise, the profile's restrictions for the endpoint, unless the profile does not advertise them.
+ * @param {object} profile
+ * @param {string} endpointName
+ * @param {object} [member] The endpoint's member in a normalized proxy configuration (for its upstream's policy).
+ * @returns {object[]}
+ */
+export function describedRestrictions(profile, endpointName, member) {
+  if (profile.describeUpstreamPolicy) {
+    return member?.upstream?.policy?.restrictions ?? [];
+  }
+  return profile.advertise === false ? [] : restrictionsFor(profile, endpointName);
 }
 
 /**
@@ -237,6 +273,7 @@ export function normalizeRestriction(restriction) {
     penaltyMs: durationToMs(restriction.penaltyDuration),
     identificationHeader: restriction.identificationHeader?.toLowerCase(),
     identificationFormat: restriction.identificationFormat,
+    allowedRequestMethods: restriction.allowedRequestMethods,
     emulation: restriction.emulation ?? {},
   };
 }
@@ -249,8 +286,7 @@ export function normalizeRestriction(restriction) {
  * @param {string} endpointName
  * @returns {string} Turtle.
  */
-export function serviceDescription(endpointUrl, profile, endpointName) {
-  const restrictions = profile.advertise === false ? [] : restrictionsFor(profile, endpointName);
+export function serviceDescription(endpointUrl, profile, endpointName, restrictions = describedRestrictions(profile, endpointName)) {
   const service = `<${endpointUrl}#service>`;
   const lines = [
     '@prefix dcterms: <http://purl.org/dc/terms/> .',
@@ -310,6 +346,9 @@ function restrictionTurtle(subject, restriction, endpointUrl) {
   }
   if (restriction.identificationFormat) {
     properties.push(`vord:identificationFormat vord:${restriction.identificationFormat}`);
+  }
+  if (restriction.allowedRequestMethods?.length > 0) {
+    properties.push(`vord:allowedRequestMethod ${restriction.allowedRequestMethods.map(method => `vord:${method}`).join(', ')}`);
   }
   // A cost model is either an IRI, or a local name that is described along with the restriction.
   const costModel = restriction.costModel && (restriction.costModel.includes(':') ?

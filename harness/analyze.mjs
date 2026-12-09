@@ -4,7 +4,7 @@
  * Usage: node harness/analyze.mjs results/<name>
  * Writes summary.csv, summary.md and per-query.csv next to runs.jsonl, and prints summary.md.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -87,6 +87,12 @@ function toMarkdown(rows) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dir = resolve(process.argv[2] ?? '.');
+  if (existsSync(join(dir, 'campaign.json'))) {
+    // A campaign of a catalogue suite (realworld) has its own analysis, written to <dir>/analysis/.
+    const { analyzeCampaign } = await import('./lib/campaign-analysis.mjs');
+    process.stdout.write(`${analyzeCampaign(dir)}\nSee ${join(dir, 'analysis')} for the control, references and rescue tables.\n`);
+    process.exit(0);
+  }
   const runs = readFileSync(join(dir, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
   // Description modes are only a column if the benchmark used other modes than the advertised one.
   const modes = runs.some(run => (run.description ?? 'advertised') !== 'advertised') ? [ 'description' ] : [];

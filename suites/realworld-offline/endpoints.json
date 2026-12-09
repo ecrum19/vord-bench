@@ -1,0 +1,101 @@
+{
+  "description": "The offline check of the realworld suite: three local Oxigraph stores (docker-compose.yml) and an address where nothing listens, configured exactly like the live endpoints of the realworld suite (pass-through members, policies, safety). Their members keep the path /sparql (memberPath), as for endpoints whose URLs end in /sparql; the stores' own path is /query.",
+  "adminPort": 3289,
+  "requireSafety": true,
+  "upstreams": {
+    "proteins": {
+      "url": "http://127.0.0.1:7911/query",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/proteins.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 100000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 1000,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "reactions": {
+      "url": "http://127.0.0.1:7912/query",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/reactions.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 100000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 1000,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "names": {
+      "url": "http://127.0.0.1:7913/query",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/names.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 100000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 1000,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "dead": {
+      "url": "http://127.0.0.1:7919/query",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/dead.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 100000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 1000,
+          "windowDuration": "PT1M"
+        }
+      }
+    }
+  },
+  "endpoints": {
+    "proteins": {
+      "port": 3280,
+      "upstream": "proteins"
+    },
+    "reactions": {
+      "port": 3281,
+      "upstream": "reactions"
+    },
+    "names": {
+      "port": 3282,
+      "upstream": "names"
+    },
+    "dead": {
+      "port": 3283,
+      "upstream": "dead"
+    }
+  }
+}

@@ -20,7 +20,12 @@ vord-proxy :3000-3004 ── one port per endpoint; profile (and description mod
 upstream ── watdiv: Oxigraph (read-only) all │ users │ products │ offers │ reviews
 ```
 
-The harness runs a **suite**, which bundles the endpoints, data, queries, ground truth and run presets ([suites/](suites/)). The only suite so far is `watdiv`, described below. FedShop, LargeRDFBench and real-world queries are planned in [PLAN-SUITES.md](PLAN-SUITES.md).
+The harness runs a **suite**, which bundles the endpoints, data, queries, ground truth and run presets ([suites/](suites/)):
+- **`watdiv`:** described below.
+- **`realworld`:** the SIB federated query catalogue on its live public endpoints, in the wild: baseline and VoRD-aware Comunica, endpoint-side and client-side federation, in one pass. See [suites/realworld/README.md](suites/realworld/README.md) and [PLAN-REALWORLD.md](PLAN-REALWORLD.md).
+  - Its campaigns keep everything about their runs in one directory.
+  - `realworld-offline` runs the same machinery on fixture queries over local stores.
+- **Planned:** FedShop ([PLAN-FEDSHOP.md](PLAN-FEDSHOP.md)) and LargeRDFBench ([PLAN-SUITES.md](PLAN-SUITES.md)).
 
 - **Data and queries.** The data is WatDiv at scale 10 (1.09M triples, from [comunica-performance-assets](https://github.com/comunica/comunica-performance-assets)). The queries are the WatDiv templates (L, S, F, C) and eight challenge queries (X), see [Queries](#queries).
   - [data/split.mjs](data/split.mjs) splits the dataset by subject type into 4 endpoints: `users`, `products`, `offers` and `reviews` ([data/partitions.json](data/partitions.json)).
@@ -100,11 +105,14 @@ The fork can also read restrictions that users provide in the `endpointRestricti
 
 Each run is one query, with one engine, under one profile and scenario, in a fresh process. Before each run, the proxy's limiter state is reset. A run records:
 
-- its status (`ok`, `error`, `timeout` or `crashed`)
+- its status (`ok`, `error`, `timeout` or `crashed`; a run that ran out of heap is `crashed` with `outOfMemory: true`)
 - recall and precision against the ground truth
 - total time and time to first result
 - HTTP requests by status and by host, as recorded on the client side, retries included
+- the engine's memory: its peak heap (`peakHeapMb`, sampled four times a second), its heap limit (`heapLimitMb`) and its peak resident memory (`peakRssMb`)
 - the proxy's view of the same run, including how many responses it truncated
+
+Every campaign also records the machine it ran on in `results/<name>/environment.jsonl`: a snapshot when it starts, resumes, stops and ends. A snapshot has the CPU, memory and swap, free disk, the OS, Node, the engine's heap (as set and as Node applies it), the running Docker containers with their memory use, and the git state of vord-bench and the Comunica checkout.
 
 [harness/analyze.mjs](harness/analyze.mjs) aggregates the runs per profile, scenario and engine (and description mode, if other modes were run).
 
@@ -171,6 +179,15 @@ The endpoints file of a suite configures the proxy. For the `watdiv` suite ([sui
 - `safety` requires a `User-Agent` header. With `requireSafety`, every upstream must have safety limits. Upstreams on the same host must have the same limits, which they share.
 - `serviceDescription: "passthrough"` serves the upstream's own service description in the `provided` and `none` modes.
 - `aliases` are other URLs of the same endpoint, which map to the same member.
+- **Live endpoints** (the `realworld` suite) use more options:
+  - `passThrough: true`: the client's request (method, query string as encoded, headers, body) and the upstream's response pass unchanged, except the run header. No configured User-Agent is needed; the engine's own is forwarded. In the upstream's service description, the upstream's URL becomes the member's URL (logged as `sdRewritten`), because Comunica sends its queries to a description's `sd:endpoint` and would otherwise query past the proxy.
+  - `policyFile`: the policy in a separate file (restrictions with evidence, and observations).
+  - `methodFallback: { "status": 403 }`: a POST refused with that status is sent once more as a GET. The GET counts against the host's safety budget and rate, and the expected refusal does not count for its breaker.
+  - `endpointAliases`: other URLs that the upstream's service description gives for the endpoint (such as the Wikidata Query Service's Blazegraph path); the proxy maps them to the member's URL too.
+  - `memberPath`: the path of the member's URL after its profile (and mode). A pass-through member keeps its endpoint's path by default (`/real/api/metrin-kg`), because Comunica recognises a SPARQL endpoint without a usable description only by a path ending in `/sparql`; other members use `/sparql`.
+  - `safety.budgetWindowDuration`: a budget per window, such as `P1D`.
+- **The `real` profile** emulates nothing, and describes each upstream's policy, for example in the VoRD files of the provided mode.
+- **Listening address.** The proxy's `--host 127.0.0.1` keeps it from being reachable from other machines; the harness starts the realworld suite's proxy that way.
 
 The admin port has:
 - `POST /reset?run=<id>` and `GET /stats?run=<id>`
@@ -217,8 +234,19 @@ The `setup` script reads these environment variables:
 - `--timeout <ms>`
 - `--trace`, which writes every request to `results/<name>/traces/`
 - `--resume`, which continues an interrupted benchmark
+- `--heap <size>`: the engine's heap, in MB (`8192`) or GB (`8g`). See below.
+- `--skip-memory-check`, which runs even if the heap does not fit in the available memory
 
 The proxy also writes every request to `results/proxy/requests.jsonl`, tagged with the run id.
+
+**The engine's heap** is Node's `--max-old-space-size` for every run, so it limits how large Comunica's intermediate results (such as the build side of a hash join) can grow.
+- **It is 11 GB by default.** The `regression` preset keeps the 4 GB of full-2, because it is compared with full-2.
+- **Ways to change it,** each overriding the ones after it:
+  1. `--heap` for one campaign;
+  2. the `VORD_BENCH_HEAP_MB` environment variable for every campaign on a machine (in MB or GB, like `--heap`);
+  3. `maxMemoryMb` in a preset.
+- **Memory check.** Before a campaign, and in `--dry-run`, the harness checks that the heap plus 2 GB of headroom fits in the available memory. On a machine without swap, a heap that does not fit makes the kernel kill a process (possibly a store or the proxy) instead of the engine failing cleanly. If it does not fit, the harness stops and suggests a heap that fits. Stop services you don't need (`docker ps`), or pass a smaller `--heap`.
+- **On the SLICES VM** (15.6 GB RAM, no swap), 11 GB fits once FedShop's Virtuoso (about 3.75 GB) is stopped. With it running, use `--heap 7g`. A 4-variable binding takes about 250–680 bytes of heap, so 11 GB holds roughly 16–45 million of them, against 6–17 million with Node's default of about 4.3 GB.
 
 ## Layout
 

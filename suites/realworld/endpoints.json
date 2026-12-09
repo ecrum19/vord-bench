@@ -1,0 +1,452 @@
+{
+  "description": "The live endpoints of the SIB federated query catalogue (PLAN-REALWORLD.md). Every member passes requests and responses through unchanged to its live endpoint (apart from the endpoint's URL in its service description, mapped to the member's); every member's URL ends in /sparql (memberPath), so that Comunica treats every member as a SPARQL endpoint, as the suite assumes they all are; its known policy (policies/) is described to the VoRD-aware engine but enforced by the endpoint itself. The safety limits are a backstop that should never act; their budgets are per day and provisional until the pilot.",
+  "adminPort": 3299,
+  "requireSafety": true,
+  "upstreams": {
+    "uniprot": {
+      "url": "https://sparql.uniprot.org/sparql/",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/uniprot.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 2500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "rhea": {
+      "url": "https://sparql.rhea-db.org/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/rhea.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 1000000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "emi": {
+      "url": "https://qlever.earthmetabolome.org/api/metrin-kg",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/emi.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "bgee": {
+      "url": "https://www.bgee.org/sparql/",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/bgee.json",
+      "methodFallback": {
+        "status": 403
+      },
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "oma": {
+      "url": "https://sparql.omabrowser.org/sparql/",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/oma.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "qlever-wikidata": {
+      "url": "https://qlever.dev/api/wikidata",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/qlever-wikidata.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "swisslipids": {
+      "url": "https://beta.sparql.swisslipids.org/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/swisslipids.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "wikidata": {
+      "url": "https://query.wikidata.org/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/wikidata.json",
+      "endpointAliases": [
+        "https://query.wikidata.org/bigdata/namespace/wdq/sparql"
+      ],
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "idsm-chebi": {
+      "url": "https://idsm.elixir-czech.cz/sparql/endpoint/chebi",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/idsm-chebi.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "idsm": {
+      "url": "https://idsm.elixir-czech.cz/sparql/endpoint/idsm",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/idsm.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "idsm-wikidata": {
+      "url": "https://idsm.elixir-czech.cz/sparql/endpoint/wikidata",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/idsm-wikidata.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "orthodb": {
+      "url": "https://sparql.orthodb.org/sparql/",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/orthodb.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "epo": {
+      "url": "https://data.epo.org/linked-data/query",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/epo.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "allie": {
+      "url": "https://data.allie.dbcls.jp/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/allie.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "bioregistry": {
+      "url": "https://bioregistry.io/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/bioregistry.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "glyconnect": {
+      "url": "https://glyconnect.expasy.org/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/glyconnect.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "identifiers": {
+      "url": "https://sparql.api.identifiers.org/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/identifiers.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "mesh": {
+      "url": "https://id.nlm.nih.gov/mesh/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/mesh.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    },
+    "string": {
+      "url": "https://sparql.string-db.org/sparql",
+      "passThrough": true,
+      "memberPath": "/sparql",
+      "policyFile": "policies/string.json",
+      "safety": {
+        "concurrency": 32,
+        "budget": 500000,
+        "budgetWindowDuration": "P1D",
+        "breaker": {
+          "statuses": [
+            403,
+            "5xx"
+          ],
+          "threshold": 30,
+          "windowDuration": "PT1M"
+        }
+      }
+    }
+  },
+  "endpoints": {
+    "uniprot": {
+      "port": 3200,
+      "upstream": "uniprot"
+    },
+    "rhea": {
+      "port": 3201,
+      "upstream": "rhea"
+    },
+    "emi": {
+      "port": 3202,
+      "upstream": "emi"
+    },
+    "bgee": {
+      "port": 3203,
+      "upstream": "bgee"
+    },
+    "oma": {
+      "port": 3204,
+      "upstream": "oma"
+    },
+    "qlever-wikidata": {
+      "port": 3205,
+      "upstream": "qlever-wikidata"
+    },
+    "swisslipids": {
+      "port": 3206,
+      "upstream": "swisslipids"
+    },
+    "wikidata": {
+      "port": 3207,
+      "upstream": "wikidata"
+    },
+    "idsm-chebi": {
+      "port": 3208,
+      "upstream": "idsm-chebi"
+    },
+    "idsm": {
+      "port": 3209,
+      "upstream": "idsm"
+    },
+    "idsm-wikidata": {
+      "port": 3210,
+      "upstream": "idsm-wikidata"
+    },
+    "orthodb": {
+      "port": 3211,
+      "upstream": "orthodb"
+    },
+    "epo": {
+      "port": 3212,
+      "upstream": "epo"
+    },
+    "allie": {
+      "port": 3213,
+      "upstream": "allie"
+    },
+    "bioregistry": {
+      "port": 3214,
+      "upstream": "bioregistry"
+    },
+    "glyconnect": {
+      "port": 3215,
+      "upstream": "glyconnect"
+    },
+    "identifiers": {
+      "port": 3216,
+      "upstream": "identifiers"
+    },
+    "mesh": {
+      "port": 3217,
+      "upstream": "mesh"
+    },
+    "string": {
+      "port": 3218,
+      "upstream": "string"
+    }
+  }
+}
