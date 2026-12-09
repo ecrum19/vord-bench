@@ -9,6 +9,18 @@
 
 This refines §3.2 and §5 of [PLAN-SUITES.md](PLAN-SUITES.md).
 
+**Progress, 9 December 2026** (details in §11):
+- **Your answers to §10** are in (§10, after the table). The suite covers **batch 0 only** (20 members), with no time compression, no warm cache and no added latency.
+- **The suite is implemented** on the branch `feature/fedshop-suite`, on top of the realworld suite:
+  - `suites/fedshop/`: provisioning, endpoints file and generator, presets;
+  - a `fedshop` query reader;
+  - ground truth on the suite's Virtuoso, checked against FedShop's counts;
+  - the proxy's socket retry and q10 rewrite;
+  - the `F1-cap` and `F2-rate` profiles, and `restrictive-partial`;
+  - failure attribution and contact disclosure per run.
+- **The fork's changes are pushed** to `feature/vord-restrictions` (`3c44d5a413`, then `ed710f35f1`).
+- **The minimal check** (§11) shows whether the suite works as expected. It is not the campaign.
+
 **Progress, 20 November 2026** (details in §11):
 - **Restrictions:** the archetypes of §5 are implemented, and are suite-agnostic.
   - Two default profiles: `simple` and `restrictive` (the mix of §5.2), each with seeds 1–3.
@@ -149,18 +161,22 @@ harness ── Comunica A/B/B′/C/D ──▶ vord-proxy ───────�
 
 ### 4.1 Store and proxy
 
-- **One Virtuoso container** runs FedShop's DB: `openlink/virtuoso-opensource-7:7.2.13-alpine`, FedShop's pinned version, with host networking.
+- **One Virtuoso container** runs FedShop's DB: `openlink/virtuoso-opensource-7:7.2.13-alpine`, FedShop's pinned version, pinned by digest.
+  - It runs on the suite's own Docker network. Only its HTTP port 8890 is published, and only on 127.0.0.1, for the ground truth. The probe used host networking, which also exposed port 1111 with the default DBA password; the suite does not.
+  - The proxy runs as a container on the same network. Its ports are published on 127.0.0.1 only.
   - Buffers are set for 8 GB (`NumberOfBuffers` 680,000), with `ResultSetMaxRows` 0 and no timeouts. The store itself must never restrict; all restrictions are emulated in the proxy.
   - Ready after 21 s, using 3.7–4.3 GiB.
   - The image applies `VIRT_*` environment variables only when it first creates `virtuoso.ini`, so later changes must be made in the ini itself.
 - **Members.** A member is a named graph. The proxy's existing `defaultGraph` option sends `default-graph-uri`, as FedShop's own reference assignment does.
-- **Ports.** One port per member, as now, because Comunica keeps its limiter state per host. Vendors use 4100–4199 and rating sites 4300–4399.
+- **Ports.** One port per member, as now, because Comunica keeps its limiter state per host. Vendors use 4100–4199 and rating sites 4300–4399 (batch 0: 4100–4109 and 4300–4309). The admin port is 4099.
 - **Safety cap: 16 requests in flight, with 20 Virtuoso HTTP threads.**
   - Without a cap, the store returned 502s under engine A.
   - With 40 threads and a cap of 32, the store's time per COUNT rose from 15 to 45 ms, and plans got worse (§4.2). So the smaller setting is better on 4 vCPUs.
-- **Socket retry.** Virtuoso closes idle keep-alive connections, and undici then fails with `UND_ERR_SOCKET`: at batch 4, 126 times in about 300,000 requests. One such failure aborted a whole run. A single retry in the upstream adapter fixed every case: 349 retries over about 2.6 million requests, and no run was lost to it afterwards.
+- **Socket retry.** Virtuoso closes idle keep-alive connections, and undici then fails with `UND_ERR_SOCKET`: at batch 4, 126 times in about 300,000 requests. One such failure aborted a whole run. A single retry in the upstream adapter fixed every case: 349 retries over about 2.6 million requests, and no run was lost to it afterwards. In the suite, this is the upstream option `socketRetry`: one retry, logged, and counted per run (`upstreamRetries`).
 
 ### 4.2 Why a warm cache is needed
+
+> **Decision, 9 December 2026: no warm cache, and no added latency.** The suite covers batch 0 only. There, every kept query completed in the pilots, and the plan flips below appeared from 40 members on. The store sits behind the safety cap of 16 with the socket retry. The `stability` preset checks the assumption: q02, q06 and q08, whose plans flipped at 40 members, run twice with B and D, and their request counts should agree within 5%. **Checked on 9 December 2026:** they agree within 2.5%, even right after a Virtuoso restart, once the store and every query are warmed up before measuring (§11). The cache remains the fix if a larger batch is ever run.
 
 Comunica gives each COUNT request (used for cardinality estimates) **3 s**. One store that serves N members must answer N × k COUNTs at the start of each query. On 4 vCPUs, some of them pass the 3 s limit. The planner then lacks those cardinalities, picks a bind join, and the query explodes:
 
@@ -578,6 +594,12 @@ The service descriptions that the proxy generates for all 13 restricted archetyp
   - Batches 0 and 1 need about 0.3 and 0.6 GB of store (75 bytes per triple, measured on the WatDiv store).
 - **Ties.** Every instance-0 answer is shorter than its `LIMIT`. Only q04 uses `OFFSET 5` under `ORDER BY ?label`, so its comparison accepts any valid result (tie-aware).
 
+**As implemented for batch 0 (9 December 2026).**
+- **No Oxigraph store.** At 20 members, Virtuoso answers over the union of the members' graphs quickly (q02: 3 s). `harness/ground-truth.mjs` sends each query to the suite's Virtuoso with the 20 graphs as `default-graph-uri` parameters (`groundTruth.defaultGraphs: "members"`), which is an RDF merge, as with FROM.
+- **Checked against FedShop.** Every count is compared with `results.csv` of batch 0, in `data/fedshop/ground-truth/reference-check.json`. The command fails if a count differs.
+- **No partial answers.** An answer with `X-SQL-State` (Virtuoso's anytime queries) is refused as ground truth. The store has no timeouts, so none is expected.
+- **Ties in q04:** checked in the minimal run (§11).
+
 ## 7. Campaign size and duration
 
 **Runs per batch**, with Q kept queries (Q = 11 for batch 0, 10 for batch 1):
@@ -592,6 +614,17 @@ The service descriptions that the proxy generates for all 13 restricted archetyp
 | `FM-simple` (optional) | A, B, B′, C, D | 1 | 5 Q |
 
 Batch 0 gives 968 runs and batch 1 gives 880, so **1,848 runs** in total, plus the warm-up pass and the cache validity check. The optional `FM-simple` adds 105 runs.
+
+> **Decision, 9 December 2026: batch 0 only, so 968 runs** (55 more with `simple`). The suite's presets are the rows of the table:
+> - `baseline`: 495 runs;
+> - `archetypes`: 231;
+> - `mixes`: 165;
+> - `partial`: 77;
+> - `simple`: 55.
+>
+> Two smaller presets come before them:
+> - `minimal` (the default): B and D, all 11 queries once, under `P0-none` and `restrictive`. That is 44 runs.
+> - `stability`: q02, q06 and q08 twice, with B and D, under `P0-none`. That is 12 runs.
 
 **Duration** (estimated; the pilot measures it):
 - **Batch 0:** F0 runs take about 4 s, and restricted runs perhaps 20 s. That is about 5.5 hours.
@@ -647,6 +680,19 @@ Measured on the SLICES VM: 4 vCPUs (Xeon Silver 4309Y), 15.6 GB RAM without swap
 ## 9. Implementation steps
 
 Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is checked on the VM.
+
+> **State, 9 December 2026** (batch 0 only, §10):
+> - **Done:**
+>   - 1 and 2;
+>   - 3a, 3e, 3g, 3h and 3i–n;
+>   - 4;
+>   - 5, with the batch as the suite's one scenario (`batch0`) and the ground truth from Virtuoso (§6);
+>   - 6.
+> - **Not needed for batch 0:**
+>   - 3b: at about 1 GB of logs, compact logs can wait;
+>   - 3c and 3d: no cache and no added latency (decision 5);
+>   - 3f.
+> - **Replaced:** step 7, the pilot, is replaced by the minimal check and the `stability` preset (§7, §11).
 
 1. **Provisioning** (`suites/fedshop/setup.sh`, `docker-compose.yml`)
    - Download the pinned files and check their MD5s.
@@ -709,7 +755,89 @@ Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is ch
 | 12 | How engines without VoRD meet I | **Implemented:** without a contact, as Comunica today, so they fail at I members; failure attribution and the `archetype-*` profiles show the rest | Give every engine the contact out of band. A and B then send it to every member, and I measures disclosures instead of failures |
 | 13 | Single-factor profiles for the new archetypes (`F3`, 21 Q per batch) | The profiles exist (`archetype-<id>`). Run them with A, B and D, once each | Rely on failure attribution in `FM` only (saves about 440 runs) |
 
+**Your answers (9 December 2026)**
+
+| # | Answer |
+|---|---|
+| 1 | The latest record, 12204740 |
+| 2 | **Batch 0 only** (20 members) |
+| 3 | No compression |
+| 4 | A logged rewrite in the proxy (`rewriteEmptyValues`), and a bug report to OpenLink, which I draft and you file |
+| 5 | **No warm cache and no added latency.** The store sits behind the safety cap of 16 with the socket retry; the `stability` preset checks that plans are stable (§4.2) |
+| 7 | Half of the members (`restrictive-partial`) |
+| 8 | The SLICES VM, extended on 9 December 2026 by two months (to about mid-February 2027) |
+| 9 | Keep everything on the VM |
+| 11 | The fork's changes are pushed to `feature/vord-restrictions` |
+| 13 | Run the `archetype-<id>` profiles with A, B and D, once each |
+
 ## 11. Progress
+
+**9 December 2026: the suite, and its minimal check**
+
+The suite is implemented on `feature/fedshop-suite` and checked on the VM in `~/vord-fedshop`, with engines from the fork at `ed710f35f1`. The minimal check confirms that it works. It is not the campaign.
+
+- **Unit tests:** 238 of 238 pass.
+- **Setup:** `setup.sh` reused the probe's files (MD5s match) and checked Virtuoso's settings: 20 threads, no row cap, no timeouts. The proxy and Virtuoso listen on 127.0.0.1 only.
+- **Ground truth:** all 110 kept instances (11 templates × 10).
+  - Every count agrees with the distinct rows of FedShop's `results.csv`.
+  - FedShop's files repeat rows in 8 instances (none of them an instance 0), although every template is `SELECT DISTINCT`. They seem to hold one row per assignment of sources. Comparing raw rows would have reported 8 false mismatches.
+- **The minimal check** (`results/fedshop-minimal-2026-12-09`, 44 runs):
+
+| Profile | Baseline Comunica (B) | VoRD-aware Comunica (D) |
+|---|---|---|
+| `P0-none` | 11 of 11 complete | 11 of 11 complete |
+| `restrictive` | 0 of 11: every run fails at `vendor6` (identified by email, 403) | 8 of 11 complete; q02, q04 and q07 fail |
+
+  - **Without restrictions,** runs take 0.7–11.9 s, with 22–7,991 requests. B and D send nearly the same requests.
+    - q10 now completes: the proxy removes 20 empty `VALUES` blocks per run.
+    - q04's answer matches: its `OFFSET` under ties does not matter at instance 0.
+  - **Baseline Comunica fails as decision 12 predicts.** It sends no contact, so the identified member refuses it. Failure attribution names that member, its archetype and the 403 in every run.
+  - **VoRD-aware Comunica sends its contact to exactly the 2 members that require it, and to no other.**
+    - q03 takes 34 s, against 7 s without restrictions.
+    - **q02** fails after 2 of 9 results, at `vendor8` (shared budget, 429). Its retries run out while the background tenants use the budget. This is the case the archetype is meant to test (§5.6).
+    - **q04 and q07** fail at `vendor9` (zero tolerance: 10 per second, banned at the first violation). The proxy received 11 requests within 957 ms: 9 in a burst at about 0.94 s, and 2 at 1.89 s.
+      - **The fork paces at the limit with no margin.** Its second burst arrived about 45 ms too early. Most likely, the first burst reached the proxy later than the fork sent it (new connections), and the second did not (kept-alive connections).
+      - **This is a finding about the fork, not about the suite.** It argues for a margin on restrictions with a penalty threshold.
+  - **Restrictive assignment at batch 0** (seed 1):
+
+    | Group | Members |
+    |---|---|
+    | Documented | open `vendor5`; Virtuoso defaults `vendor0` and `ratingsite1`; DBpedia `ratingsite4`; Wikidata `vendor1` and `ratingsite6`; UniProt `vendor7` and `ratingsite8`; CDN `ratingsite0`; nginx `vendor4` and `ratingsite5` |
+    | Access | usage tokens `vendor2` and `ratingsite3`; identified by email `vendor6`; identified by User-Agent `ratingsite7` |
+    | Adversarial | zero tolerance `vendor9`; tarpit `ratingsite9`; degrade under load `vendor3` and `ratingsite2`; shared budget `vendor8` |
+- **Plan stability** (`results/fedshop-stability-2026-12-09`, 12 runs). Request counts as the proxy counted them, without service descriptions:
+
+  | Query | B, run 1 / run 2 | D, run 1 / run 2 |
+  |---|---|---|
+  | q02 | 2,043 / 2,153 (5.4%) | 2,099 / 2,099 |
+  | q06 | 240 / 240 | 240 / 240 |
+  | q08 | **449** / 372 | 372 / 372 |
+
+  - **B's first q08 run met a cold store.** 50 of its COUNT requests waited about 2.9 s for the safety cap of 16, and Comunica gave up on them at 3 s. The answer was still complete, but with 21% more requests. This is the effect of §4.2 at batch 0. It is rare: 1 of the 34 unrestricted runs.
+  - **A freshly started store is far worse.** After a Virtuoso restart, the first warm-up run (q02, B) had sent 2,836 requests within 90 s, 2,547 of them COUNTs that Comunica gave up on. I stopped it.
+  - **The fix is in the harness: two warm-ups before measuring, both unrecorded.**
+    1. **The store:** every selected query once, directly on Virtuoso over the members' graphs (`groundTruth.warmStore`). On the cold store this took 5.4 s for q02, q06 and q08.
+    2. **The engines:** every selected query once per engine (`"warmup": "queries"`). Before, it was the first query only.
+
+    Both are now the FedShop default. The proxy now also logs how long a request waited for the safety cap when its client gave up, and sums the safety waits per member.
+  - **Rerun right after a Virtuoso restart** (`results/fedshop-stability-cold-2026-12-09`, 12 runs):
+    - **Warm-up:** B's warm-up runs of q02 and q08 still had 65 and 58 aborted COUNTs; the other warm-up runs had none.
+    - **Measured runs:** no aborted request, and every run complete.
+
+    | Query | B, run 1 / run 2 | D, run 1 / run 2 |
+    |---|---|---|
+    | q02 | 2,102 / 2,154 (2.5%) | 2,094 / 2,102 (0.4%) |
+    | q06 | 240 / 240 | 240 / 240 |
+    | q08 | 372 / 372 | 372 / 372 |
+
+    **Plans are stable within 5%, so the cache of §4.2 is not needed at batch 0.**
+- **Socket retry:** 1 retry in 56 runs (D's first q02 run). The run completed.
+- **The safety layer** refused no request.
+
+**Next:**
+- you file the Virtuoso bug report (`suites/fedshop/virtuoso-empty-values-issue.md`);
+- decide whether the fork should keep a margin below limits that ban at the first violation;
+- then the campaign presets (§7).
 
 **20 November 2026: restriction profiles, VoRD 0.3 and fork support**
 

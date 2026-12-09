@@ -47,6 +47,8 @@ describe('proxy configuration', () => {
     assert.throws(() => normalizeConfig({ adminPort: 0, upstreams: { u: { url: 'http://x', timeoutParameter: { name: 't', value: '5' }}}, endpoints }), /timeoutParameter/u);
     assert.throws(() => normalizeConfig({ adminPort: 0, upstreams: { u: { url: 'http://x', policy: { restrictions: [{ id: 'r', type: 'Nope' }]}}}, endpoints }), /unknown type/u);
     assert.throws(() => normalizeConfig({ adminPort: 0, endpoints, recording: { mode: 'record' }}), /dir/u);
+    assert.throws(() => normalizeConfig({ adminPort: 0, upstreams: { u: { url: 'http://x', passThrough: true, socketRetry: true }}, endpoints }), /unchanged/u);
+    assert.throws(() => normalizeConfig({ adminPort: 0, upstreams: { u: { url: 'http://x', passThrough: true, rewriteEmptyValues: true }}, endpoints }), /unchanged/u);
     assert.throws(() => normalizeConfig({
       adminPort: 0,
       upstreams: { u1: { url: 'http://x/a', headers: UA, safety: { budget: 1 }}, u2: { url: 'http://x/b' }},

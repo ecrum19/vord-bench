@@ -26,5 +26,8 @@
     1,
     2,
     3
-  ]
+  ],
+  "partial": {
+    "advertiseShare": 0.5
+  }
 }

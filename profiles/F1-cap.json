@@ -1,0 +1,20 @@
+{
+  "id": "F1-cap",
+  "label": "Silent truncation at 1,000 rows on every endpoint",
+  "description": "Truncation alone (PLAN-FEDSHOP.md §5.9): every endpoint returns at most 1,000 rows, without saying so, as Virtuoso does with its shipped ResultSetMaxRows. 1,000 rather than the common 10,000, because 10,000 truncates none of Comunica's FedShop requests (§5.7). In real time; usable with any suite.",
+  "restrictions": [
+    {
+      "id": "results",
+      "type": "ResultSizeRestriction",
+      "metric": "resultBindings",
+      "maxValue": 1000,
+      "unit": "COUNT",
+      "scope": "PerRequest",
+      "enforcement": "TruncateResult",
+      "hardRestriction": true,
+      "emulation": {
+        "silent": true
+      }
+    }
+  ]
+}

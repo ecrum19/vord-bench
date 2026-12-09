@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  apportion, assignArchetypes, drawWeighted, endpointList, hashString, materialize, resolveProfiles, seededRandom,
+  apportion, assignArchetypes, chooseAdvertised, drawWeighted, endpointList, hashString, materialize, resolveProfiles, seededRandom,
 } from '../proxy/lib/archetypes.mjs';
 import { RateLimiter, TokenBucket } from '../proxy/lib/limiter.mjs';
 import {
-  loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription, validateProfile, validateRestriction,
+  advertisedRestrictions, loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription, validateProfile, validateRestriction,
 } from '../proxy/lib/profiles.mjs';
 import { emptyAnswer, enforcementPlan, projectedVariables, requestMethodOf, validIdentification } from '../proxy/vord-proxy.mjs';
 
@@ -175,6 +175,44 @@ describe('repository profiles', () => {
     assert.throws(() => validateRestriction({ ...base, type: 'RequestMethodRestriction', allowedRequestMethods: []}, 'x'), /allowedRequestMethods/u);
     assert.throws(() => validateRestriction({ ...base, type: 'RequestMethodRestriction', allowedRequestMethods: [ 'GET' ]}, 'x'), /allowedRequestMethods/u);
     validateRestriction({ ...base, type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet' ]}, 'x');
+  });
+
+  it('lets a share of the endpoints of a partial mix advertise, per block and group', () => {
+    const endpoints = federation(2);
+    const resolved = resolveProfiles(profiles, endpoints);
+    const partial = resolved.get('restrictive-partial');
+    assert.equal(profiles.get('restrictive-partial').advertiseShare, 0.5);
+    // The same endpoints get the same archetypes and restrictions as in the restrictive mix; only half advertise them.
+    assert.deepEqual(partial.assignment, resolved.get('restrictive').assignment);
+    assert.equal(partial.advertisedEndpoints.length, 20);
+    for (let block = 0; block < 2; block++) {
+      for (const group of [ 'vendor', 'ratingsite' ]) {
+        const names = endpoints.slice(block * 20, (block + 1) * 20).filter(endpoint => endpoint.group === group).map(({ name }) => name);
+        assert.equal(names.filter(name => partial.advertisedEndpoints.includes(name)).length, 5, `${group}s of block ${block}`);
+      }
+    }
+    for (const { name } of endpoints) {
+      const advertised = advertisedRestrictions(partial, name);
+      assert.deepEqual(advertised, partial.advertisedEndpoints.includes(name) ? advertisedRestrictions(resolved.get('restrictive'), name) : []);
+      // Every endpoint still enforces its restrictions.
+      assert.deepEqual(restrictionsFor(partial, name), restrictionsFor(resolved.get('restrictive'), name));
+    }
+    // Seeded: the same endpoints advertise every time; a federation that grows keeps the choice of its first block.
+    assert.deepEqual(resolveProfiles(profiles, endpoints).get('restrictive-partial').advertisedEndpoints, partial.advertisedEndpoints);
+    assert.deepEqual(resolveProfiles(profiles, federation(1)).get('restrictive-partial').advertisedEndpoints,
+      partial.advertisedEndpoints.filter(name => federation(1).some(endpoint => endpoint.name === name)));
+    // Profiles without a share advertise everything.
+    assert.equal(resolved.get('restrictive').advertisedEndpoints, undefined);
+    assert.deepEqual(chooseAdvertised(federation(1), 0.25, 20, 7).length, 5);
+  });
+
+  it('allows partial advertising for mixes only, with a share between 0 and 1', () => {
+    const archetypes = new Map([[ 'a', { id: 'a', restrictions: []}]]);
+    const mix = { id: 'm', mix: { shares: { a: 20 }}};
+    validateProfile({ ...mix, partial: { advertiseShare: 0.5 }}, 'm', archetypes);
+    assert.throws(() => validateProfile({ ...mix, partial: { advertiseShare: 1 }}, 'm', archetypes), /between 0 and 1/u);
+    assert.throws(() => validateProfile({ ...mix, partial: {}}, 'm', archetypes), /between 0 and 1/u);
+    assert.throws(() => validateProfile({ id: 'p', restrictions: [], partial: { advertiseShare: 0.5 }}, 'p', archetypes), /only mixes/u);
   });
 
   it('describes request method restrictions', () => {

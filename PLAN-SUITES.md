@@ -1,6 +1,6 @@
 # Planned extension: client-side restriction proxy and benchmark suites
 
-**Status:** planned 18 November 2026. Phases 1 (proxy) and 2 (suites) implemented and checked 18 November 2026 (§6). Phase 0 is postponed.
+**Status:** planned 18 November 2026. Phases 1 (proxy) and 2 (suites) implemented and checked 18 November 2026 (§6). Phase 0 is postponed. Phase 3 (`fedshop`) is implemented for batch 0 on 9 December 2026; see [PLAN-FEDSHOP.md](PLAN-FEDSHOP.md).
 
 The current benchmark runs WatDiv on local Oxigraph stores, behind a proxy that advertises and enforces VoRD restrictions. This plan extends vord-bench in two directions:
 - The proxy is generalized into a **client-side restriction proxy**. It runs next to the query engine and forwards requests to any SPARQL endpoint, whether a local benchmark store or a public endpoint. Restrictions can then be studied on federations that have none (FedShop, LargeRDFBench), and on real endpoints without overloading them.

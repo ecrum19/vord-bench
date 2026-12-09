@@ -133,6 +133,34 @@ export function assignArchetypes(mix, endpoints, seed) {
 }
 
 /**
+ * Choose the endpoints that advertise their restrictions under partial advertising: in every block of blockSize
+ * endpoints, a seeded share of each group (rounded, by largest remainder over the groups so that the block's total
+ * is the rounded share of the block). With groups, both kinds of members (such as vendors and rating sites) are
+ * then partly described.
+ * @param {{ name: string, group?: string }[]} endpoints In the order of the suite's endpoints file.
+ * @param {number} share Between 0 and 1.
+ * @param {number} blockSize
+ * @param {number} seed
+ * @returns {string[]} The names of the advertising endpoints, in the order of the endpoints file.
+ */
+export function chooseAdvertised(endpoints, share, blockSize, seed) {
+  const chosen = new Set();
+  for (let start = 0, block = 0; start < endpoints.length; start += blockSize, block++) {
+    const members = endpoints.slice(start, start + blockSize);
+    const groups = [ ...new Set(members.map(member => member.group ?? '')) ];
+    const sizes = Object.fromEntries(groups.map(group => [ group, members.filter(member => (member.group ?? '') === group).length ]));
+    const counts = apportion(sizes, members.length, Math.round(share * members.length), seededRandom(seed, 'advertise-apportion', block));
+    for (const group of groups) {
+      const names = members.filter(member => (member.group ?? '') === group).map(member => member.name);
+      for (const name of shuffle(names, seededRandom(seed, 'advertise', block, group)).slice(0, counts[group])) {
+        chosen.add(name);
+      }
+    }
+  }
+  return endpoints.map(({ name }) => name).filter(name => chosen.has(name));
+}
+
+/**
  * Draw a value from a weighted distribution, given as [ value, weight ] pairs.
  * @param {[number, number][]} distribution
  * @param {() => number} random
@@ -196,6 +224,9 @@ export function resolveProfiles(profiles, endpoints) {
         assignment,
         endpoints: Object.fromEntries(endpoints.map(({ name }) =>
           [ name, materialize(profile.archetypes[assignment[name]].restrictions, name, seed) ])),
+        ...profile.advertiseShare === undefined ? {} : {
+          advertisedEndpoints: chooseAdvertised(endpoints, profile.advertiseShare, profile.mix.blockSize ?? 20, seed),
+        },
       });
     } else {
       resolved.set(id, {

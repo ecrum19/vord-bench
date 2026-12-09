@@ -1,6 +1,7 @@
 node_modules/
 data/generated/
 data/stores/
+data/fedshop/
 engines/generated/
 results/
 .env

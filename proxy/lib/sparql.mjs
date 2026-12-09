@@ -14,6 +14,29 @@ export function getQueryForm(query) {
 }
 
 /**
+ * An inline data block without variables and with exactly one (empty) row, such as Comunica's `VALUES( ){ ( ) }`.
+ * It joins with every solution and changes none, so removing it leaves the query's answers unchanged.
+ * Blocks without rows (`VALUES () {}`, which match nothing) and blocks with several empty rows (which multiply
+ * solutions) are not matched.
+ */
+const EMPTY_VALUES = /\bVALUES\s*\(\s*\)\s*\{\s*\(\s*\)\s*\}/giu;
+
+/**
+ * Remove the inline data blocks without variables and with one empty row (EMPTY_VALUES), which some stores reject
+ * (Virtuoso 7.2.13 answers them with a 500: "SQ200: No table DB.DBA.SPARQL_BINDINGS_VIEW_C_0").
+ * @param {string} query
+ * @returns {{ query: string, removed: number }}
+ */
+export function removeEmptyValues(query) {
+  let removed = 0;
+  const rewritten = query.replaceAll(EMPTY_VALUES, () => {
+    removed++;
+    return ' ';
+  });
+  return { query: removed > 0 ? rewritten : query, removed };
+}
+
+/**
  * The media type the proxy requests from the upstream store for a query form.
  * @param {string | undefined} form
  */

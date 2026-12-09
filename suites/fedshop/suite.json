@@ -1,0 +1,104 @@
+{
+  "name": "fedshop",
+  "description": "FedShop (Zenodo record 12204740), batch 0: 10 vendors and 10 rating sites (3.6 M triples), each a named graph of one Virtuoso 7.2.13 and its own port of vord-proxy. Restrictions are emulated in real time with the suite-agnostic archetype profiles. Design: PLAN-FEDSHOP.md. COMUNICA_DIR overrides comunicaDir (relative paths are relative to the repository root).",
+  "size": "medium",
+  "comunicaDir": "../comunica-vord-ed710f35f1",
+  "compose": "suites/fedshop/docker-compose.yml",
+  "setup": "suites/fedshop/setup.sh",
+  "proxy": {
+    "baseUrl": "http://localhost",
+    "adminUrl": "http://localhost:4099",
+    "endpointsFile": "suites/fedshop/endpoints.json"
+  },
+  "queries": {
+    "reader": "fedshop",
+    "workload": "data/fedshop/downloads/fedshop-workload.txt",
+    "exclude": [ "q05" ]
+  },
+  "sources": {
+    "strategy": "scenarios",
+    "scenarios": {
+      "batch0": [
+        "vendor0", "vendor1", "vendor2", "vendor3", "vendor4", "vendor5", "vendor6", "vendor7", "vendor8", "vendor9",
+        "ratingsite0", "ratingsite1", "ratingsite2", "ratingsite3", "ratingsite4",
+        "ratingsite5", "ratingsite6", "ratingsite7", "ratingsite8", "ratingsite9"
+      ]
+    }
+  },
+  "groundTruth": {
+    "strategy": "compute",
+    "endpoint": "http://localhost:8890/sparql",
+    "dir": "data/fedshop/ground-truth",
+    "defaultGraphs": "members",
+    "scenario": "batch0",
+    "warmStore": true,
+    "reference": { "dir": "data/fedshop/reference/benchmark/generation", "batch": 0 }
+  },
+  "profiles": [
+    "P0-none", "F1-cap", "F2-rate",
+    "archetype-usage-tokens", "archetype-identified-email", "archetype-identified-agent", "archetype-zero-tolerance",
+    "archetype-tarpit", "archetype-degrade-under-load", "archetype-shared-budget",
+    "restrictive", "restrictive-s2", "restrictive-s3", "restrictive-partial",
+    "simple", "simple-s2", "simple-s3"
+  ],
+  "defaultPreset": "minimal",
+  "presetDefaults": {
+    "templates": [],
+    "instances": 1,
+    "descriptions": [ "advertised" ],
+    "timeoutMs": 300000,
+    "warmup": "queries",
+    "pauseMs": 500,
+    "maxMemoryMb": 4096,
+    "trace": false
+  },
+  "presets": {
+    "minimal": {
+      "description": "The minimal run (9 December 2026): checks that the suite works and behaves as expected, not a benchmark. All 11 kept queries once with baseline Comunica (B) and VoRD-aware Comunica (D), without restrictions and under the restrictive mix, which holds every archetype at batch 0: 44 runs.",
+      "profiles": [ "P0-none", "restrictive" ],
+      "engines": [ "B-backoff", "D-vord-full" ],
+      "replications": 1
+    },
+    "stability": {
+      "description": "The check that plans are stable without the warm cache (PLAN-FEDSHOP.md §4.2): q02, q06 and q08, whose plans flipped at 40 members, twice with B and D without restrictions; their request counts should agree within 5%. 12 runs.",
+      "templates": [ "q02", "q06", "q08" ],
+      "profiles": [ "P0-none" ],
+      "engines": [ "B-backoff", "D-vord-full" ],
+      "replications": 2
+    },
+    "baseline": {
+      "description": "Campaign part 1 (§7): no restrictions, truncation alone and rate limits alone, with all five engines, 3 replications: 495 runs.",
+      "profiles": [ "P0-none", "F1-cap", "F2-rate" ],
+      "engines": [ "A-naive", "B-backoff", "Bp-backoff-eager", "C-vord-http", "D-vord-full" ],
+      "replications": 3
+    },
+    "archetypes": {
+      "description": "Campaign part 2 (§7, decision 13): each of the 7 new archetypes alone on every member, with A, B and D, once: 231 runs.",
+      "profiles": [
+        "archetype-usage-tokens", "archetype-identified-email", "archetype-identified-agent", "archetype-zero-tolerance",
+        "archetype-tarpit", "archetype-degrade-under-load", "archetype-shared-budget"
+      ],
+      "engines": [ "A-naive", "B-backoff", "D-vord-full" ],
+      "replications": 1
+    },
+    "mixes": {
+      "description": "Campaign part 3 (§7): the restrictive mix with seeds 1 to 3, all five engines, once per seed: 165 runs.",
+      "profiles": [ "restrictive", "restrictive-s2", "restrictive-s3" ],
+      "engines": [ "A-naive", "B-backoff", "Bp-backoff-eager", "C-vord-http", "D-vord-full" ],
+      "replications": 1
+    },
+    "partial": {
+      "description": "Campaign part 4 (§7, decision 7): the restrictive mix with half of the members advertising, all five engines; C and D also with every restriction provided: 77 runs.",
+      "profiles": [ "restrictive-partial" ],
+      "engines": [ "A-naive", "B-backoff", "Bp-backoff-eager", "C-vord-http", "D-vord-full" ],
+      "descriptions": [ "advertised", "provided" ],
+      "replications": 1
+    },
+    "simple": {
+      "description": "Optional (§7): the milder simple mix, the documented policies only, all five engines, once: 55 runs.",
+      "profiles": [ "simple" ],
+      "engines": [ "A-naive", "B-backoff", "Bp-backoff-eager", "C-vord-http", "D-vord-full" ],
+      "replications": 1
+    }
+  }
+}

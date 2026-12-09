@@ -136,9 +136,9 @@ async function listen(server) {
 /**
  * Start a proxy for a test, and stop it afterwards.
  */
-async function withProxy(config, test) {
+async function withProxy(config, test, { fetchImpl } = {}) {
   const entries = [];
-  const proxy = await startProxy({ config: { adminPort: 0, ...config }, profiles: PROFILES, host: '127.0.0.1', log: entry => entries.push(entry) });
+  const proxy = await startProxy({ config: { adminPort: 0, ...config }, profiles: PROFILES, host: '127.0.0.1', log: entry => entries.push(entry), fetchImpl });
   const base = name => `http://127.0.0.1:${proxy.ports[name]}`;
   const admin = `http://127.0.0.1:${proxy.ports.admin}`;
   try {
@@ -495,9 +495,19 @@ describe('vord-proxy', () => {
     await select('a', 'trunc');
     const stats = await (await fetch(`${admin}/stats?run=stats`)).json();
     assert.equal(stats.bytesOut > 0, true);
-    assert.deepEqual({ ...stats, bytesOut: 0 }, {
-      ...emptyStats(), requests: 4, serviceDescriptions: 1, truncated: 1, byStatus: { 200: 3, 429: 1 }, byReason: { rate: 1 }, upstreamRequests: 3,
+    const { byEndpoint, ...totals } = stats;
+    const { byEndpoint: none, ...empty } = emptyStats();
+    assert.deepEqual(none, {});
+    assert.deepEqual({ ...totals, bytesOut: 0 }, {
+      ...empty, requests: 4, serviceDescriptions: 1, truncated: 1, byStatus: { 200: 3, 429: 1 }, byReason: { rate: 1 }, upstreamRequests: 3,
     });
+    // Per member, with the first failure of every kind (here a throttled request and a truncated answer).
+    const { first, ...counts } = byEndpoint.a;
+    assert.deepEqual(counts, { requests: 4, byStatus: { 200: 3, 429: 1 }, identified: 0, queuedMs: 0, safetyWaitMs: 0 });
+    assert.deepEqual(Object.keys(first).sort(), [ 'partial', 'throttled' ]);
+    assert.equal(first.throttled.status, 429);
+    assert.equal(first.throttled.reason, 'rate');
+    assert.equal(typeof first.partial.at, 'number');
     assert.deepEqual(await (await fetch(`${admin}/stats?run=none`)).json(), emptyStats());
     const health = await (await fetch(`${admin}/health`)).json();
     assert.equal(health.run, 'stats');
@@ -630,6 +640,92 @@ describe('vord-proxy', () => {
       await fetch(`${proxyAdmin}/reset?run=polite2`, { method: 'POST' });
       await get(proxyBase('g1'), '/free/sparql', SELECT);
       assert.equal(logged.at(-1).policy, undefined);
+    }));
+
+    // A fetch whose first `breaks` requests fail as on a connection that the store closed while idle.
+    const breaking = breaks => (url, init) => {
+      if (breaks-- > 0) {
+        const error = new TypeError('fetch failed');
+        error.cause = Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' });
+        return Promise.reject(error);
+      }
+      return fetch(url, init);
+    };
+
+    it('sends a request once more after its connection broke, if configured', async() => {
+      const config = socketRetry => ({ upstreams: { remote: remote(undefined, { socketRetry }) }, endpoints: members });
+      await withProxy(config(true), async({ base: proxyBase, admin: proxyAdmin, entries: logged }) => {
+        await fetch(`${proxyAdmin}/reset?run=retry`, { method: 'POST' });
+        assert.equal((await get(proxyBase('g1'), '/free/sparql', SELECT)).status, 200);
+        assert.equal(logged.at(-1).upstream.retries, 1);
+        assert.equal(logged.at(-1).upstream.retriedAfter, 'UND_ERR_SOCKET');
+        assert.equal((await (await fetch(`${proxyAdmin}/stats?run=retry`)).json()).upstreamRetries, 1);
+      }, { fetchImpl: breaking(1) });
+      // Only once: a second break reaches the client.
+      await withProxy(config(true), async({ base: proxyBase }) => {
+        assert.equal((await get(proxyBase('g1'), '/free/sparql', SELECT)).status, 502);
+      }, { fetchImpl: breaking(2) });
+      // Not without the setting.
+      await withProxy(config(false), async({ base: proxyBase, entries: logged }) => {
+        assert.equal((await get(proxyBase('g1'), '/free/sparql', SELECT)).status, 502);
+        assert.equal(logged.at(-1).upstream.retries, undefined);
+      }, { fetchImpl: breaking(1) });
+    });
+
+    it('removes empty inline data blocks, which some stores reject, if configured', async() => {
+      const query = 'SELECT ?o WHERE { VALUES () { () } ?s ?p ?o }';
+      await withProxy({ upstreams: { remote: remote(undefined, { rewriteEmptyValues: true }) }, endpoints: members },
+        async({ base: proxyBase, admin: proxyAdmin, entries: logged }) => {
+          await fetch(`${proxyAdmin}/reset?run=rewrite`, { method: 'POST' });
+          assert.equal((await get(proxyBase('g1'), '/free/sparql', query)).status, 200);
+          assert.doesNotMatch(upstream.received.at(-1).query, /VALUES/u);
+          assert.match(upstream.received.at(-1).query, /\?s \?p \?o/u);
+          assert.deepEqual(logged.at(-1).rewritten, { emptyValues: 1 });
+          // Other queries are sent unchanged.
+          await get(proxyBase('g1'), '/free/sparql', 'SELECT ?o WHERE { VALUES ?o { 1 } ?s ?p ?o }');
+          assert.equal(upstream.received.at(-1).query, 'SELECT ?o WHERE { VALUES ?o { 1 } ?s ?p ?o }');
+          assert.equal(logged.at(-1).rewritten, undefined);
+          assert.equal((await (await fetch(`${proxyAdmin}/stats?run=rewrite`)).json()).rewritten, 1);
+        });
+      await withProxy({ upstreams: { remote: remote() }, endpoints: members }, async({ base: proxyBase }) => {
+        await get(proxyBase('g1'), '/free/sparql', query);
+        assert.equal(upstream.received.at(-1).query, query);
+      });
+    });
+
+    it('logs how long a request waited for the safety layer when its client gave up', () => withProxy({
+      upstreams: { remote: remote({ concurrency: 1 }) },
+      endpoints: members,
+    }, async({ base: proxyBase, admin: proxyAdmin, entries: logged }) => {
+      await fetch(`${proxyAdmin}/reset?run=gave-up`, { method: 'POST' });
+      // The slow query holds the only slot; the other one waits, and its client gives up after 200 ms.
+      const slow = get(proxyBase('g1'), '/free/sparql', `${SELECT} # SLOW`);
+      await sleep(50);
+      await assert.rejects(get(proxyBase('g2'), '/free/sparql', SELECT, { signal: AbortSignal.timeout(200) }));
+      await (await slow).text();
+      let aborted;
+      for (let i = 0; i < 50 && !aborted; i++) {
+        aborted = logged.find(entry => entry.reason === 'client-aborted');
+        await sleep(20);
+      }
+      assert.equal(aborted.endpoint, 'g2');
+      assert.ok(aborted.safetyWaitMs >= 100, JSON.stringify(aborted));
+      const { byEndpoint } = await (await fetch(`${proxyAdmin}/stats?run=gave-up`)).json();
+      assert.ok(byEndpoint.g2.safetyWaitMs >= 100);
+    }));
+
+    it('counts the requests that identify the client, per member', () => withProxy({
+      upstreams: { remote: remote() },
+      endpoints: members,
+    }, async({ base: proxyBase, admin: proxyAdmin }) => {
+      await fetch(`${proxyAdmin}/reset?run=contact`, { method: 'POST' });
+      await get(proxyBase('g1'), '/free/sparql', SELECT, { headers: { from: 'someone@example.org' }});
+      await get(proxyBase('g1'), '/free/sparql', SELECT);
+      await get(proxyBase('g2'), '/free/sparql', SELECT, { headers: { 'user-agent': 'client/1.0 (someone@example.org)' }});
+      await get(proxyBase('g2'), '/free/sparql', SELECT, { headers: { from: 'not an address' }});
+      const { byEndpoint } = await (await fetch(`${proxyAdmin}/stats?run=contact`)).json();
+      assert.deepEqual([ byEndpoint.g1.requests, byEndpoint.g1.identified ], [ 2, 1 ]);
+      assert.deepEqual([ byEndpoint.g2.requests, byEndpoint.g2.identified ], [ 2, 1 ]);
     }));
 
     it('records upstream responses and replays them without contacting the upstream', async() => {
