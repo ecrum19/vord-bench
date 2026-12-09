@@ -6,13 +6,13 @@
 - **One pass:** every run happens once, with no replications. Any part of the suite can run on its own (§5.1).
 - **The VM's memory and disk are measured.** The harness now gives the engine an 11 GB heap by default and records the machine of every campaign (§9).
 - **Your decisions of 26 November are in §11,** and the plan follows them.
-- **Steps 1–5 are implemented and tested on the VM (§12).**
+- **Steps 1–5 are implemented and tested on the VM (§12),** and merged into `main` (vord-bench [#3](https://github.com/ecrum19/vord-bench/pull/3), 9 December 2026).
 - **Phase 0 ran on 27 November 2026 (§13).** It found ways in which the proxy changed Comunica's behaviour, and they are fixed: Comunica queried past the proxy, and query strings and `Accept-Encoding` were not passed on as sent. Every member is classified, and the policies are complete.
 - **A live rerun confirmed the fixes (§13.5).** Both engines answered through the proxy on five live endpoints, with no request past it. The rerun also found a gap in the safety backstop: Bgee's refused POSTs could open its breaker. That is fixed too.
 - **Bgee accepts queries with GET only (§13.6).**
   - **Where it is described:** in VoRD 0.4 (ecrum19/vord#5) and in Bgee's policy.
   - **What VoRD-aware Comunica does:** it sends Bgee's queries with GET.
-  - **What is left:** the fork's change waits for a commit and a new pin of the suite.
+  - **Done on 9 December 2026:** the fork's change is pushed as `ed710f35f1`, the suite pins it, and the engines were generated from it again on the VM.
 - **Every member is a SPARQL endpoint (decision 8, 27 November 2026):** every member's URL ends in `/sparql`, so Comunica treats all 19 as SPARQL endpoints in every set-up (§13.4).
 - **Next:** the pilot, the campaign and the report.
 
@@ -411,12 +411,15 @@ Running only part of the suite (§5.1) takes the matching rows. For example, wit
 
 **Against the VM's expiry.**
 - At the low end, the campaign fits before the VM expires on 12 December 2026, next to FedShop. At the high end it does not, so decision 2 of PLAN-SUITES.md (extend the VM, or move to the Virtual Wall) becomes pressing.
+  - **Decided on 9 December 2026:** the VM was extended to about mid-February 2027.
 - **To keep the most important runs if time runs short** (§5.1):
   1. run the set-up without SERVICE first, with VoRD-aware Comunica alone;
   2. then the same set-up with baseline Comunica;
   3. then the other set-ups, which take a few hours.
 
 The VM expires on 12 December 2026, so the pilot has to finish by about 1 December to leave room for the FedShop campaign too.
+
+> **Since:** the VM was extended on 9 December 2026 to about mid-February 2027, so this deadline no longer holds. The pilot has not run yet.
 
 ## 9. Hosting on the SLICES VM
 
@@ -480,7 +483,7 @@ Measured on 26 November 2026, on `fed-expt`.
   - `~/.cache/yarn`, `pip` and `node-gyp` (2 GB);
   - the system journal, from 568 MB down to 120 MB;
   - the Jest and nx caches in `/tmp`.
-- **Now:** 40 GB used (43%), with **55 GB free**. This suite needs a few GB for references, logs and results; FedShop needs about 7 GB at peak.
+- **Now:** 40 GB used (43%), with **55 GB free**. On 9 December 2026, with the FedShop suite set up, 49.5 GB was free. This suite needs a few GB for references, logs and results; FedShop needs about 7 GB at peak.
 - **More that could go later.** All of it can be rebuilt or downloaded again; you decided to keep it for now:
   - **FedShop duplicates in `~/fedshop-probe`** (4.5 GB): the original `fedshop-virtuoso.db` (the container uses `db/`), `fedshop_dataset.zip`, and the two model zips, which are already unpacked. All are on Zenodo 12204740.
   - **Old fork builds** `~/comunica-vord` (aa8f9f0bc) and `~/comunica-vord-suites` (3259c326c), 2.6 GB. Both commits are on GitHub.
@@ -495,7 +498,7 @@ Measured on 26 November 2026, on `fed-expt`.
 
 ### 9.3 Network identity
 
-The VM's IP address is the client that the endpoints see. The phase 0 diagnosis must therefore run from the VM, and so must the campaign. A different host after 12 December would mean a different IP address, which is part of the environment. Every campaign records its host name in `environment.jsonl`, so campaigns on different hosts can be told apart.
+The VM's IP address is the client that the endpoints see. The phase 0 diagnosis must therefore run from the VM, and so must the campaign. A different host after 12 December would mean a different IP address, which is part of the environment. (The VM was extended to about mid-February 2027, so the campaign can stay on this host.) Every campaign records its host name in `environment.jsonl`, so campaigns on different hosts can be told apart.
 
 ## 10. Implementation steps
 
@@ -522,7 +525,7 @@ The fork needs no change: VoRD-aware Comunica's provided restrictions, pacing, p
 1. **Catalogue pin.** You will merge the branch `catalogue-expected-results-2026-11` of the survey repository and tag a version once the suite is implemented.
    - Until then, the lock pins commit `b6a402b`.
    - Once the tag exists, the import runs again with `--ref <tag>`. The files' hashes in the lock must stay the same.
-2. **Phase 0 requests.** Approved: the 21 diagnostic GET requests from the VM. They have not been sent yet; they are the next step.
+2. **Phase 0 requests.** Approved: the 21 diagnostic GET requests from the VM. They were sent on 27 November 2026 (§13).
 3. **Contact and operators.**
    - **Contact:** the project URL and your university email address. It is configured in `suites/realworld/contact.json`, which git ignores, so the address does not appear in the repository.
    - **Operators:** you will inform the SIB, IDSM and Wikimedia operators yourself.
@@ -586,10 +589,10 @@ Steps 1–5 of §10 are done and tested on the VM, without any request to a publ
 
 **Left to do:**
 - **Phase 0:** done (§13).
-- **Then:** the decision of §13.4, the pilot, the campaign and the report.
+- **Then:** the pilot, the campaign and the report. The decision of §13.4 is made (decision 8).
 - **Before the campaign:**
   - **done on 9 December 2026:** the fork's support for request method restrictions is committed as `ed710f35f1` (§13.6), the suite is pinned to it, and the engines are generated again on the VM;
-  - stop FedShop's Virtuoso, or give a smaller `--heap` (Virtuoso was stopped on 27 November 2026);
+  - stop FedShop's Virtuoso, or give a smaller `--heap`. Virtuoso was stopped on 27 November 2026, but runs again since 9 December for the FedShop suite (`vord-bench-fedshop`, about 4.6 GB);
   - set the daily safety budgets from the pilot;
   - re-import the catalogue at its tag.
 
