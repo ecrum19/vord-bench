@@ -11,7 +11,7 @@ This refines §3.2 and §5 of [PLAN-SUITES.md](PLAN-SUITES.md).
 
 **Progress, 9 December 2026** (details in §11):
 - **Your answers to §10** are in (§10, after the table). The suite covers **batch 0 only** (20 members), with no time compression, no warm cache and no added latency.
-- **The suite is implemented** on the branch `feature/fedshop-suite`, on top of the realworld suite:
+- **The suite is implemented and merged into `main`** (vord-bench [#4](https://github.com/ecrum19/vord-bench/pull/4), after #2 and #3):
   - `suites/fedshop/`: provisioning, endpoints file and generator, presets;
   - a `fedshop` query reader;
   - ground truth on the suite's Virtuoso, checked against FedShop's counts;
@@ -33,7 +33,16 @@ This refines §3.2 and §5 of [PLAN-SUITES.md](PLAN-SUITES.md).
   - it does not retry zero-tolerance bans.
 - **The FedShop suite itself** (provisioning, endpoints file, warm cache, harness reader, pilot) is not implemented yet.
 
+> **Since:** all of this is merged or pushed. The profiles and their emulation came in vord-bench #2, VoRD 0.3 in [ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4), and the fork's changes as `3c44d5a413` (now `ed710f35f1`). The suite followed on 9 December, without the warm cache (see above).
+
 ## 1. Recommendation in brief
+
+> **Decided since (9 December 2026, §10):**
+> - batch 0 only, with no batch 1 or batch 4;
+> - no warm cache and no added latency (§4.2);
+> - the VM was extended to about mid-February 2027.
+>
+> The rest of this summary stands.
 
 - **Subset.** The main federation is FedShop batch 1: **40 members** (20 vendors and 20 rating sites, 8.1 M triples). Batch 0 (20 members, 3.6 M triples) is the second point for scaling. Batch 4 (100 members) is a stretch goal for a later phase on bigger hardware. The workload is one instance of each template: 10 queries at batch 1 and 11 at batch 0.
   - At 100 members, Comunica already fails 4 of 11 queries *without* restrictions.
@@ -211,7 +220,7 @@ Two alternatives, if the cache is not wanted:
 2. **Variance on purpose.** An engine that ignores restrictions should fail in several different ways, and no single global setting (one back-off, one page size) should fit every member.
 3. **Calibrated to the workload.** Each restriction must bind on some (query, member) pairs and not on others. This is checked against the measured request demand and response sizes, by simulating each archetype on the pilots' per-member traffic (§5.7).
 4. **Satisfiable.** An engine that respects every *described* restriction must be able to finish each query within the timeout.
-   - Two archetypes, T and I, needed fork support (§5.10). It is now implemented, but not pushed yet.
+   - Two archetypes, T and I, needed fork support (§5.10). It is implemented and pushed (`3c44d5a413`, now `ed710f35f1`).
    - Queries that no engine can finish under a profile are reported, not counted against the VoRD engines.
 5. **Stable member identity.** Archetypes are assigned per member, in blocks of 20 (§5.2). A member keeps its archetype in every batch.
 6. **Replication over assignments.** The mix runs with 3 seeds, i.e. 3 different assignments, instead of 3 repetitions of one.
@@ -509,11 +518,11 @@ The profiles are suite-agnostic files in [profiles/](profiles/README.md). The St
 | Profile | Content | Purpose | Status |
 |---|---|---|---|
 | `F0-none` | No restrictions | Baseline; validity check 1 (all engines equally complete) | `P0-none` serves |
-| `F1-cap` | Every member truncates silently at 1,000 rows | Truncation alone, varying with member size | To do (a uniform profile) |
-| `F2-rate` | Every member has U's burst limit (about 30 per second, 429 + `Retry-After: 10`) and W's 5 in flight | Rate and concurrency limits alone, as the number of members grows | To do (a uniform profile) |
+| `F1-cap` | Every member truncates silently at 1,000 rows | Truncation alone, varying with member size | Done: `F1-cap` |
+| `F2-rate` | Every member has U's burst limit (about 30 per second, 429 + `Retry-After: 10`) and W's 5 in flight | Rate and concurrency limits alone, as the number of members grows | Done: `F2-rate` |
 | `F3-<archetype>` | Every member has the same archetype | Each new archetype alone. This shows how A, B and D fail on it, without I or Z ending the query first | Done: `archetype-<id>`, for all 14 archetypes |
 | `FM-S1`, `FM-S2`, `FM-S3` | The mix of §5.2, assigned with seeds 1–3, all advertised | Main condition (RQ1, RQ2) | Done: `restrictive`, `restrictive-s2`, `restrictive-s3` |
-| `FM-S1-partial` | Mix S1, with only half of the members advertising | Partial knowledge. C and D also run here with the missing restrictions provided (RQ4) | To do: an advertised share for mixes |
+| `FM-S1-partial` | Mix S1, with only half of the members advertising | Partial knowledge. C and D also run here with the missing restrictions provided (RQ4) | Done: `restrictive-partial` (`advertiseShare` 0.5) |
 | `FM-simple` (optional) | The documented-policy archetypes only, 10% open | A milder, realistic condition, and how much the conclusions depend on the shares | Done: `simple`, `simple-s2`, `simple-s3` |
 
 **Assignment.** The mixes are assigned by [proxy/lib/archetypes.mjs](proxy/lib/archetypes.mjs) in blocks of 20, as §5.2 describes. The FedShop endpoints file must therefore:
@@ -522,11 +531,20 @@ The profiles are suite-agnostic files in [profiles/](profiles/README.md). The St
 
 The proxy reports the assignment at `GET <admin>/assignment?profile=<id>`.
 
-**Failure attribution** (to do). For each failed or incomplete run, the harness names the first member, and its archetype, that did one of the following:
+**Failure attribution** (done, [harness/lib/attribution.mjs](harness/lib/attribution.mjs)). For each failed or incomplete run, the harness names the first member, and its archetype, that did one of the following:
 - returned a fatal status (403; 429 or 503 after the last retry; 504);
 - returned an empty or partial answer.
 
 Without this, `FM` would show only that A and B fail, not why.
+
+> **As implemented:**
+> - **Source:** the proxy's statistics per member for the run (`byEndpoint`), which keep the first failure of each kind.
+> - **Order of precedence:**
+>   1. a fatal status or a partial answer;
+>   2. else a 429 or 503;
+>   3. else a refusal by the safety layer;
+>   4. for a timed-out run with none of these, the member where requests waited longest.
+> - **Contact disclosure:** each run also records which members received the client's contact, and which required it.
 
 ### 5.10 What the proxy, VoRD and the fork need
 
@@ -537,7 +555,7 @@ Without this, `FM` would show only that A and B fail, not why.
 - the safety layer;
 - record and replay.
 
-**New in the proxy, done** (tested on the VM, uncommitted in vord-bench):
+**New in the proxy, done** (merged in vord-bench #2):
 - **Rate limits per restriction:** each rate restriction has its own enforcement:
   - reject;
   - queue, with a queue limit beyond which requests get 503 without `Retry-After` (R, V);
@@ -564,7 +582,15 @@ Without this, `FM` would show only that A and B fail, not why.
 - latency per member;
 - optionally, a service-time model.
 
-**The VoRD vocabulary, done** in 0.3 ([ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4)). It also updates the SHACL and ShEx shapes, the tests, a strict-endpoints example, and the ReSpec usage specification.
+> **State, 9 December 2026** ([#4](https://github.com/ecrum19/vord-bench/pull/4)):
+> - **Done:**
+>   - the socket retry (`socketRetry`);
+>   - the q10 rewrite (`rewriteEmptyValues`);
+>   - statistics per member (`byEndpoint`).
+> - **Not needed at batch 0:** compact logs, the warm cache and latency per member (decision 5).
+> - **Not done:** the service-time model.
+
+**The VoRD vocabulary, done** in 0.3 ([ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4), merged). It also updates the SHACL and ShEx shapes, the tests, a strict-endpoints example, and the ReSpec usage specification.
 
 | Terms | For |
 |---|---|
@@ -575,7 +601,7 @@ Without this, `FM` would show only that A and B fail, not why.
 
 The service descriptions that the proxy generates for all 13 restricted archetypes conform to its SHACL shapes.
 
-**The fork, done** in a local commit on `feature/vord-restrictions`, not pushed. It was checked on the VM: build, lint, type check, and the full jest suite (8,370 tests, 100% coverage), including two new end-to-end engine tests.
+**The fork, done** as `3c44d5a413`, pushed to `feature/vord-restrictions`; the suite pins its successor `ed710f35f1`, which adds GET-only request methods (VoRD 0.4). It was checked on the VM: build, lint, type check, and the full jest suite (8,370 tests, 100% coverage), including two new end-to-end engine tests.
 
 | Change | For |
 |---|---|
@@ -596,7 +622,9 @@ The service descriptions that the proxy generates for all 13 restricted archetyp
 
 **As implemented for batch 0 (9 December 2026).**
 - **No Oxigraph store.** At 20 members, Virtuoso answers over the union of the members' graphs quickly (q02: 3 s). `harness/ground-truth.mjs` sends each query to the suite's Virtuoso with the 20 graphs as `default-graph-uri` parameters (`groundTruth.defaultGraphs: "members"`), which is an RDF merge, as with FROM.
-- **Checked against FedShop.** Every count is compared with `results.csv` of batch 0, in `data/fedshop/ground-truth/reference-check.json`. The command fails if a count differs.
+- **Checked against FedShop.** Every count is compared with the distinct rows of `results.csv` of batch 0, in `data/fedshop/ground-truth/reference-check.json`. The command fails if a count differs.
+  - The check uses distinct rows because FedShop's files repeat rows in 8 instances (none of them an instance 0), although every template is `SELECT DISTINCT`.
+  - All 110 counts agree.
 - **No partial answers.** An answer with `X-SQL-State` (Virtuoso's anytime queries) is refused as ground truth. The store has no timeouts, so none is expected.
 - **Ties in q04:** checked in the minimal run (§11).
 
@@ -642,6 +670,11 @@ Batch 0 gives 968 runs and batch 1 gives 880, so **1,848 runs** in total, plus t
 - With compact entries (about 120 bytes) and gzip, it is well under 1 GB.
 
 ## 8. Hardware and space
+
+> **Since (9 December 2026):**
+> - **Batch 0 only, with no Oxigraph stores and no warm cache** (§4.2, §6). The disk need is the Virtuoso DB, the results and the logs.
+> - **Measured on 9 December:** 49.5 GB of disk free, and the suite's Virtuoso used about 4.6 GB of RAM.
+> - **The VM was extended** to about mid-February 2027.
 
 Measured on the SLICES VM: 4 vCPUs (Xeon Silver 4309Y), 15.6 GB RAM without swap, 95 GB disk.
 
@@ -707,7 +740,7 @@ Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is ch
    - e. **Done.** A ban after repeated violations (W) or after the first one (Z), reset with each run. V has none, because DBpedia does not publish its rule.
    - f. Optional: a service-time model, so that timeouts can bind.
    - g. **Done.** Empty partial answers with 200 and `X-SQL-State` after an anytime timeout; `X-SPARQL-MaxRows` on truncated responses, unless the truncation is silent.
-   - h. Only if decided (§10): a logged rewrite that removes empty `VALUES( ){ ( ) }` blocks.
+   - h. **Done** (decision 4): a logged rewrite that removes empty `VALUES( ){ ( ) }` blocks (`rewriteEmptyValues`).
    - i–n. **Done:**
      - i. T: a cost-unit token bucket and the `X-RateLimit-*` headers;
      - j. I: identity checks;
@@ -716,14 +749,14 @@ Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is ch
      - m. E: empty answers above a concurrency threshold;
      - n. G: seeded background tenants.
 4. **VoRD and the fork**
-   - a. **Done, in review:** VoRD 0.3 with shapes, tests, an example and the specification ([ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4)).
+   - a. **Done, merged:** VoRD 0.3 with shapes, tests, an example and the specification ([ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4)).
    - b–c. **Done:** the fork's identification and usage-budget support (§5.10).
-   - d. **Done:** checks on the VM. **To do:** push to `feature/vord-restrictions`.
+   - d. **Done:** checks on the VM, and pushed to `feature/vord-restrictions` (`3c44d5a413`, then `ed710f35f1`).
 5. **Harness**
    - A `fedshop` query reader (BOM, CRLF, instance selection, dropped templates).
    - A `batch` source strategy.
    - The description mode per member.
-   - Ground truth from Oxigraph union stores, checked against `results.csv`, with a tie-aware q04.
+   - Ground truth from Oxigraph union stores, checked against `results.csv`, with a tie-aware q04. **Done differently:** from Virtuoso over the members' graphs (§6); q04's ties do not matter at instance 0.
    - Failure attribution: the first member, and its archetype, that returned a fatal status or an empty or partial answer (§5.9).
    - Per run, the number of members that received the contact, and how many of them required it (I).
 6. **Profiles: done, suite-agnostic.** There is no FedShop-specific generator; any suite can use these:
@@ -735,7 +768,7 @@ Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is ch
    - a. With the cache warm, check plan stability (§4.2): every engine, every kept query, 3 times under F0, request counts within 5%.
    - b. Under F0, every `F3` profile and FM-S1, with engines B and D: check that every archetype binds where §5.7 predicts, and that D can finish each query. q04 at batch 1 under T and Z is the tightest case.
    - c. Measure the duration per run. Values are adjusted once, then frozen.
-8. **Campaign**, as in §7: batch 0 first, then batch 1.
+8. **Campaign**, as in §7: batch 0 first, then batch 1. **Now batch 0 only** (decision 2).
 
 ## 10. Decisions for you
 
@@ -750,8 +783,8 @@ Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is ch
 | 7 | Members that advertise in `FM-S1-partial` | Half | Another share, or a sweep |
 | 8 | Hosting | The SLICES VM for batches 0–1, extended beyond 12 December 2026; Virtual Wall for batch 4 | Everything on Virtual Wall |
 | 9 | Clean-up on the VM | Remove the unpacked archives (4.3 GB) once this design is accepted, and the pilot logs once the archetype values are frozen; the Docker build cache (32.7 GB) is your call | Keep everything |
-| 10 | Identification in VoRD (§5.5) | **Done, in review:** `vord:IdentificationRestriction`, `vord:identificationHeader` and `vord:identificationFormat` ([ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4)) | Describe I only in prose (`rdfs:comment`), and treat it as a restriction no engine can read |
-| 11 | Fork changes for I (small) and T (medium) (§5.10) | **Done** in a local commit, checked on the VM. Push to `feature/vord-restrictions` when you approve | Run them without the changes, and report them as gaps of the fork. Then C and D also fail every `FM` run at I members, so I would have to stay out of `FM` |
+| 10 | Identification in VoRD (§5.5) | **Done, merged:** `vord:IdentificationRestriction`, `vord:identificationHeader` and `vord:identificationFormat` ([ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4)) | Describe I only in prose (`rdfs:comment`), and treat it as a restriction no engine can read |
+| 11 | Fork changes for I (small) and T (medium) (§5.10) | **Done** and pushed to `feature/vord-restrictions` (`3c44d5a413`, then `ed710f35f1`), checked on the VM | Run them without the changes, and report them as gaps of the fork. Then C and D also fail every `FM` run at I members, so I would have to stay out of `FM` |
 | 12 | How engines without VoRD meet I | **Implemented:** without a contact, as Comunica today, so they fail at I members; failure attribution and the `archetype-*` profiles show the rest | Give every engine the contact out of band. A and B then send it to every member, and I measures disclosures instead of failures |
 | 13 | Single-factor profiles for the new archetypes (`F3`, 21 Q per batch) | The profiles exist (`archetype-<id>`). Run them with A, B and D, once each | Rely on failure attribution in `FM` only (saves about 440 runs) |
 
@@ -774,7 +807,7 @@ Phase 3 of PLAN-SUITES, made concrete. Each step comes with unit tests and is ch
 
 **9 December 2026: the suite, and its minimal check**
 
-The suite is implemented on `feature/fedshop-suite` and checked on the VM in `~/vord-fedshop`, with engines from the fork at `ed710f35f1`. The minimal check confirms that it works. It is not the campaign.
+The suite is implemented, merged into `main` ([#4](https://github.com/ecrum19/vord-bench/pull/4)), and checked on the VM in `~/vord-fedshop`, with engines from the fork at `ed710f35f1`. The minimal check confirms that it works. It is not the campaign.
 
 - **Unit tests:** 238 of 238 pass.
 - **Setup:** `setup.sh` reused the probe's files (MD5s match) and checked Virtuoso's settings: 20 threads, no row cap, no timeouts. The proxy and Virtuoso listen on 127.0.0.1 only.
@@ -848,6 +881,8 @@ The suite is implemented on `feature/fedshop-suite` and checked on the VM in `~/
 | VoRD 0.3: identification, usage budgets, penalties, the `concurrentRequests` metric | [ecrum19/vord#4](https://github.com/ecrum19/vord/pull/4) | In review. 14 tests pass, and `ocg:check` and `ocg:build` succeed, on the VM |
 | Fork: identification, usage-budget pacing, no retries for zero-tolerance bans | `feature/vord-restrictions`, local commit 3c44d5a413 | Not pushed. Build, lint, types and the full jest suite pass on the VM |
 
+> **Since:** all four rows are merged or pushed: the profiles and the proxy in vord-bench #2, VoRD 0.3 in ecrum19/vord#4, and the fork as `3c44d5a413`.
+
 **Checks on the VM:**
 - **Shapes:** the proxy's service descriptions for the 13 restricted archetypes conform to the VoRD 0.3 SHACL shapes.
 - **End to end:** the new proxy ran in front of the WatDiv `all` store, with engines compiled from the fork, single scenario and 4 queries:
@@ -858,3 +893,5 @@ The suite is implemented on `feature/fedshop-suite` and checked on the VM in `~/
 - the rest of §9: steps 1, 2, 3a–d, 5 and 7;
 - the uniform `F1-cap` and `F2-rate` profiles;
 - an advertised share for `FM-S1-partial`.
+
+> **Since:** done on 9 December, except 3b–d, which batch 0 does not need. Step 7 was replaced by the minimal and stability checks.
