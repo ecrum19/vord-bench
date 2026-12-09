@@ -1,0 +1,34 @@
+{
+  "id": "F2-rate",
+  "label": "UniProt's rate and Wikidata's concurrency limit on every endpoint",
+  "description": "Rate and concurrency limits alone (PLAN-FEDSHOP.md §5.9): every endpoint allows 30 requests per second (429 with Retry-After beyond that, advertising a 10 s hint, as the uniprot archetype) and 5 requests in flight per client (429 with Retry-After, advertising a 1 s hint, as the wikidata archetype), without the blocks of the wikidata archetype. In real time; usable with any suite.",
+  "restrictions": [
+    {
+      "id": "rate",
+      "type": "RateRestriction",
+      "metric": "requestsPerWindow",
+      "maxValue": 30,
+      "windowDuration": "PT1S",
+      "unit": "COUNT",
+      "scope": "PerClientIP",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 429,
+      "retryAfterHint": "PT10S",
+      "httpSignalHeader": "retry-after"
+    },
+    {
+      "id": "concurrency",
+      "type": "ConcurrentRequestsRestriction",
+      "metric": "concurrentRequests",
+      "maxValue": 5,
+      "unit": "COUNT",
+      "scope": "PerClientIP",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 429,
+      "retryAfterHint": "PT1S",
+      "httpSignalHeader": "retry-after"
+    }
+  ]
+}

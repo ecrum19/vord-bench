@@ -25,7 +25,8 @@ The harness runs a **suite**, which bundles the endpoints, data, queries, ground
 - **`realworld`:** the SIB federated query catalogue on its live public endpoints, in the wild: baseline and VoRD-aware Comunica, endpoint-side and client-side federation, in one pass. See [suites/realworld/README.md](suites/realworld/README.md) and [PLAN-REALWORLD.md](PLAN-REALWORLD.md).
   - Its campaigns keep everything about their runs in one directory.
   - `realworld-offline` runs the same machinery on fixture queries over local stores.
-- **Planned:** FedShop ([PLAN-FEDSHOP.md](PLAN-FEDSHOP.md)) and LargeRDFBench ([PLAN-SUITES.md](PLAN-SUITES.md)).
+- **`fedshop`:** FedShop's batch 0, 10 vendors and 10 rating sites, each a named graph of one Virtuoso and its own proxy port. Restrictions are emulated in real time with the suite-agnostic archetype profiles. See [suites/fedshop/README.md](suites/fedshop/README.md) and [PLAN-FEDSHOP.md](PLAN-FEDSHOP.md).
+- **Planned:** LargeRDFBench ([PLAN-SUITES.md](PLAN-SUITES.md)).
 
 - **Data and queries.** The data is WatDiv at scale 10 (1.09M triples, from [comunica-performance-assets](https://github.com/comunica/comunica-performance-assets)). The queries are the WatDiv templates (L, S, F, C) and eight challenge queries (X), see [Queries](#queries).
   - [data/split.mjs](data/split.mjs) splits the dataset by subject type into 4 endpoints: `users`, `products`, `offers` and `reviews` ([data/partitions.json](data/partitions.json)).
@@ -186,6 +187,10 @@ The endpoints file of a suite configures the proxy. For the `watdiv` suite ([sui
   - `endpointAliases`: other URLs that the upstream's service description gives for the endpoint (such as the Wikidata Query Service's Blazegraph path); the proxy maps them to the member's URL too.
   - `memberPath`: the path of the member's URL after its profile (and mode). A pass-through member keeps its endpoint's path by default (`/real/api/metrin-kg`), because Comunica recognises a SPARQL endpoint without a usable description only by a path ending in `/sparql`; other members use `/sparql`.
   - `safety.budgetWindowDuration`: a budget per window, such as `P1D`.
+- **Local stores** (the `fedshop` suite) can use two more options, which pass-through upstreams refuse:
+  - `socketRetry: true`: a request that fails on a broken connection before any response (a keep-alive connection that the store closed while idle) is sent once more. The retry is logged (`upstream.retries`) and counted per run (`upstreamRetries`).
+  - `rewriteEmptyValues: true`: inline data blocks without variables and with one empty row, `VALUES () { () }`, are removed before the query is sent. They do not change the answer, but Virtuoso 7.2.13 rejects them. The rewrite is logged (`rewritten`) and counted per run.
+- **Statistics per member.** `GET /stats?run=<id>` also gives, per member (`byEndpoint`), its requests and statuses, how many identified the client (From or a User-Agent with contact information), how long they waited in the emulation, and the first failure of every kind. The harness derives each run's failure attribution and contact disclosure from them.
 - **The `real` profile** emulates nothing, and describes each upstream's policy, for example in the VoRD files of the provided mode.
 - **Listening address.** The proxy's `--host 127.0.0.1` keeps it from being reachable from other machines; the harness starts the realworld suite's proxy that way.
 
@@ -229,7 +234,7 @@ The `setup` script reads these environment variables:
 
 `harness/run.mjs` takes these options:
 
-- `--suite <name>` (default `watdiv`) and `--preset <name>`: the presets of the `watdiv` suite are `full` (the default), `smoke`, `regression` and `descriptions` (C and D with advertised and provided restrictions)
+- `--suite <name>` (default `watdiv`) and `--preset <name>`: the presets of the `watdiv` suite are `full` (the default), `smoke`, `regression` and `descriptions` (C and D with advertised and provided restrictions). The `fedshop` suite's are listed in [suites/fedshop/README.md](suites/fedshop/README.md)
 - selection: `--profiles`, `--scenarios`, `--engines`, `--descriptions`, `--templates`, `--instances`, `--replications`. Description modes other than `advertised` only apply to the engines marked `providedRestrictions` in [engines/engines.json](engines/engines.json)
 - `--timeout <ms>`
 - `--trace`, which writes every request to `results/<name>/traces/`

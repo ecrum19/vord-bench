@@ -101,6 +101,17 @@ export function loadProfiles(dir) {
           mix: { ...profile.mix, seed: extra },
         }, file);
       }
+      if (profile.partial) {
+        // The same mix (first seed), with only a share of the endpoints advertising their restrictions.
+        add({
+          ...profile,
+          id: `${profile.id}-partial`,
+          label: `${profile.label ?? profile.id} (${Math.round(profile.partial.advertiseShare * 100)}% advertise)`,
+          generic: true,
+          archetypes: used,
+          advertiseShare: profile.partial.advertiseShare,
+        }, file);
+      }
     } else {
       add(profile, file);
     }
@@ -157,6 +168,12 @@ export function validateProfile(profile, source = profile.id, archetypes = new M
     if (total !== blockSize) {
       throw new Error(`${source}: the shares add up to ${total}, not to the block size ${blockSize}`);
     }
+    const share = profile.partial?.advertiseShare;
+    if (profile.partial && !(typeof share === 'number' && share > 0 && share < 1)) {
+      throw new Error(`${source}: partial.advertiseShare must be a number between 0 and 1`);
+    }
+  } else if (profile.partial) {
+    throw new Error(`${source}: only mixes can advertise partially`);
   }
 }
 
@@ -245,6 +262,22 @@ export function describedRestrictions(profile, endpointName, member) {
     return member?.upstream?.policy?.restrictions ?? [];
   }
   return profile.advertise === false ? [] : restrictionsFor(profile, endpointName);
+}
+
+/**
+ * The restrictions that an endpoint advertises in its service description (the advertised mode). A mix with partial
+ * advertising (`<id>-partial`) advertises them only for its advertisedEndpoints, which resolveProfiles chooses; the
+ * VoRD files of the provided mode still describe every endpoint's restrictions.
+ * @param {object} profile
+ * @param {string} endpointName
+ * @param {object} [member]
+ * @returns {object[]}
+ */
+export function advertisedRestrictions(profile, endpointName, member) {
+  if (profile.advertisedEndpoints && !profile.advertisedEndpoints.includes(endpointName)) {
+    return [];
+  }
+  return describedRestrictions(profile, endpointName, member);
 }
 
 /**

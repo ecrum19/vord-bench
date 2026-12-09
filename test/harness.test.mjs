@@ -14,7 +14,7 @@ import { compareTemplates, loadQueries, splitQueries } from '../harness/lib/quer
 import { listSuites, loadSuite } from '../harness/lib/suites.mjs';
 import { passes, pickQueries } from '../harness/overhead.mjs';
 import { createRecordingFetch, summarizeRequests } from '../harness/run-query.mjs';
-import { buildPlan, providedRestrictions, runIdOf, sourcesFor } from '../harness/run.mjs';
+import { buildPlan, providedRestrictions, runIdOf, sourcesFor, warmupRuns } from '../harness/run.mjs';
 
 const XSD = 'http://www.w3.org/2001/XMLSchema#';
 const namedNode = value => ({ termType: 'NamedNode', value });
@@ -173,7 +173,7 @@ describe('engine generation', () => {
 
 describe('suites', () => {
   it('lists the suites', () => {
-    assert.deepEqual(listSuites(), [ 'realworld', 'realworld-offline', 'watdiv' ]);
+    assert.deepEqual(listSuites(), [ 'fedshop', 'realworld', 'realworld-offline', 'watdiv' ]);
   });
 
   it('loads the presets of the watdiv suite with the settings of the earlier configs', () => {
@@ -198,14 +198,23 @@ describe('suites', () => {
   });
 
   it('explains unknown and planned suites and presets', () => {
-    assert.throws(() => loadSuite('fedshop'), /planned but not implemented yet \(phase 3/u);
-    assert.throws(() => loadSuite('nope'), /Unknown suite nope; available: realworld, realworld-offline, watdiv/u);
+    assert.throws(() => loadSuite('largerdfbench'), /planned but not implemented yet \(phase 5/u);
+    assert.throws(() => loadSuite('nope'), /Unknown suite nope; available: fedshop, realworld, realworld-offline, watdiv/u);
     assert.throws(() => loadSuite('watdiv', 'nope'), /Unknown preset nope of suite watdiv/u);
   });
 });
 
 describe('run plan', () => {
   const queries = [ 'L1-0', 'S1-0' ].map(id => ({ id }));
+
+  it('warms up with the first query, or with every query', () => {
+    const selected = { engines: [ 'B', 'D' ], scenarios: [ 'batch0', 'other' ], queries };
+    assert.deepEqual(warmupRuns(false, selected), []);
+    assert.deepEqual(warmupRuns(true, selected).map(run => [ run.runId, run.query.id, run.profile, run.scenario ]),
+      [[ 'warmup__B', 'L1-0', 'P0-none', 'batch0' ], [ 'warmup__D', 'L1-0', 'P0-none', 'batch0' ]]);
+    assert.deepEqual(warmupRuns('queries', selected).map(run => run.runId),
+      [ 'warmup__L1-0__B', 'warmup__L1-0__D', 'warmup__S1-0__B', 'warmup__S1-0__D' ]);
+  });
 
   it('interleaves engines per query and rotates them per replication', () => {
     const plan = buildPlan({

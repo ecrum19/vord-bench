@@ -20,6 +20,8 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_RUN_HEADER, DESCRIPTION_MODES } from '../proxy/lib/config.mjs';
 import { endpointList, resolveProfiles } from '../proxy/lib/archetypes.mjs';
 import { describedRestrictions, loadProfiles } from '../proxy/lib/profiles.mjs';
+import { evaluate, groundTruthGraphs } from './ground-truth.mjs';
+import { attributeFailure, contactDisclosure, describeAttribution } from './lib/attribution.mjs';
 import { ROOT, fromRoot, loadEngineManifest, parseList, readJson } from './lib/config.mjs';
 import { DEFAULT_HEAP_MB, availableMemoryMb, checkMemory, collectEnvironment, parseHeapMb } from './lib/environment.mjs';
 import { groundTruthPath, loadSuite, membersOf, readQueries, scenariosOf } from './lib/suites.mjs';
@@ -73,6 +75,28 @@ export function runIdOf({ profile, scenario, queryId, rep, engine, description =
  * @param {string[]} [selection.descriptions] Description modes (default: advertised).
  * @param {Set<string>} [selection.vordEngines] Engines that read provided restrictions.
  */
+/**
+ * The unrecorded, unrestricted runs before a campaign, which warm the stores' caches.
+ * @param {boolean | 'queries'} warmup true: the first query once per engine; 'queries': every selected query once
+ *   per engine (for one store behind many members, whose first evaluation of a query is slow; PLAN-FEDSHOP.md §11).
+ * @param {{ engines: string[], scenarios: string[], queries: { id: string }[] }} selected
+ */
+export function warmupRuns(warmup, selected) {
+  if (!warmup) {
+    return [];
+  }
+  const queries = warmup === 'queries' ? selected.queries : selected.queries.slice(0, 1);
+  return queries.flatMap(query => selected.engines.map(engine => ({
+    runId: queries.length > 1 ? `warmup__${query.id}__${engine}` : `warmup__${engine}`,
+    profile: 'P0-none',
+    scenario: selected.scenarios[0],
+    query,
+    rep: 0,
+    engine,
+    description: 'advertised',
+  })));
+}
+
 export function buildPlan({ profiles, scenarios, engines, queries, replications, descriptions = [ 'advertised' ], vordEngines = new Set() }) {
   const runs = [];
   for (const profile of profiles) {
@@ -412,10 +436,21 @@ async function main() {
   process.stdout.write(`Machine: ${describeEnvironment(machine)}\n`);
   const trace = values.trace ?? config.trace ?? false;
 
-  if (config.warmup && done.size === 0) {
-    // One unrecorded, unrestricted run per engine, so that the stores' caches are warm before measuring.
-    for (const engine of selected.engines) {
-      const run = { runId: `warmup__${engine}`, profile: 'P0-none', scenario: selected.scenarios[0], query: selected.queries[0], rep: 0, engine, description: 'advertised' };
+  if (done.size === 0 && config.warmup && config.groundTruth.warmStore) {
+    // The store first: every selected query once, directly on it, over the members' graphs (as for the ground truth).
+    // A store that was just started reads its data from disk, and the engines' COUNT requests would then wait past
+    // Comunica's 3 s and change its plans (PLAN-FEDSHOP.md §11).
+    const defaultGraphs = groundTruthGraphs(config);
+    for (const query of selected.queries) {
+      const start = performance.now();
+      const outcome = await evaluate(config.groundTruth.endpoint, query.query, { defaultGraphs })
+        .then(({ keys }) => `${keys.length} results`, error => `failed: ${error.message.split('\n')[0]}`);
+      process.stdout.write(`[warm-up] store ${query.id}: ${outcome}, ${((performance.now() - start) / 1_000).toFixed(1)} s\n`);
+    }
+  }
+  if (done.size === 0) {
+    for (const run of warmupRuns(config.warmup, selected)) {
+      const { engine } = run;
       await adminRequest(config, 'POST', `/reset?run=${encodeURIComponent(run.runId)}`);
       const result = await execute(config, manifest, profiles, run, { outDir, timeoutMs, trace: false });
       process.stdout.write(`[warm-up] ${engine} ${run.scenario} ${run.query.id}: ${describe(result)}\n`);
@@ -432,6 +467,9 @@ async function main() {
     const startedAt = new Date().toISOString();
     const result = await execute(config, manifest, profiles, run, { outDir, timeoutMs, trace });
     const server = await adminRequest(config, 'GET', `/stats?run=${encodeURIComponent(run.runId)}`);
+    // The member, and its archetype, that made a failed or incomplete run fail; and who received the contact.
+    const attribution = attributeFailure(result, server, profiles.get(run.profile));
+    const contact = contactDisclosure(server, profiles.get(run.profile), membersOf(config, run.scenario, run.query));
     const record = {
       runId: run.runId,
       profile: run.profile,
@@ -443,11 +481,13 @@ async function main() {
       rep: run.rep,
       startedAt,
       ...result,
+      ...attribution ? { attribution } : {},
+      contact,
       server,
     };
     appendFileSync(runsPath, `${JSON.stringify(record)}\n`);
     process.stdout.write(`[${index}/${plan.length}] ${run.profile} ${run.scenario} ${run.query.id} r${run.rep} ${run.engine}` +
-      `${run.description === 'advertised' ? '' : ` (${run.description})`}: ${describe(result)}\n`);
+      `${run.description === 'advertised' ? '' : ` (${run.description})`}: ${describe(result)}${describeAttribution(attribution)}\n`);
     // The safety layer pauses the campaign: a breaker opened or the kill switch is on.
     const safety = await adminRequest(config, 'GET', '/safety');
     if (safety.tripped) {

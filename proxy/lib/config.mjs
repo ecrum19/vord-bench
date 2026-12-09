@@ -173,6 +173,15 @@ function normalizeUpstream(name, entry, fail) {
   if (typeof memberPath !== 'string' || !memberPath.startsWith('/')) {
     fail(`upstream ${name}: memberPath must start with /`);
   }
+  // A local store behind the proxy: a request that fails on a broken connection, before any response, is sent once
+  // more (stores such as Virtuoso close idle keep-alive connections). Never for live endpoints, which must see every
+  // request exactly as the client sent it.
+  const socketRetry = Boolean(entry.socketRetry);
+  // Remove inline data blocks without variables and with one empty row, which some stores reject (sparql.mjs).
+  const rewriteEmptyValues = Boolean(entry.rewriteEmptyValues);
+  if (passThrough && (socketRetry || rewriteEmptyValues)) {
+    fail(`upstream ${name}: a pass-through upstream gets the client's requests unchanged (no socketRetry or rewriteEmptyValues)`);
+  }
   const policy = entry.policy ? normalizePolicy(name, entry.policy, fail) : undefined;
   const safety = entry.safety ? normalizeSafety(name, entry.safety, headers, fail, passThrough) : undefined;
   return {
@@ -188,6 +197,8 @@ function normalizeUpstream(name, entry, fail) {
     methodFallback,
     endpointAliases,
     memberPath,
+    socketRetry,
+    rewriteEmptyValues,
     policy,
     safety,
   };

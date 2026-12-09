@@ -4,13 +4,13 @@ import { loadProxyConfig, normalizeConfig } from '../../proxy/lib/config.mjs';
 import { SETUPS } from './catalogue.mjs';
 import { ROOT, fromRoot, readJson } from './config.mjs';
 import { DEFAULT_HEAP_MB, HEAP_ENV, resolveHeapMb } from './environment.mjs';
+import { parseWorkload, selectWorkload } from './fedshop.mjs';
 import { loadQueries } from './queries.mjs';
 
 /**
  * Suites that are planned but not implemented yet (PLAN-SUITES.md, section 6).
  */
 export const PLANNED_SUITES = {
-  fedshop: 'phase 3 of PLAN-SUITES.md',
   largerdfbench: 'phase 5 of PLAN-SUITES.md',
 };
 
@@ -71,6 +71,21 @@ export const QUERY_READERS = {
       counts: config.queries.preferNonEmpty && existsSync(countsPath) ?
         JSON.parse(readFileSync(countsPath, 'utf8')) :
         undefined,
+    });
+  },
+  // FedShop's workload file (lib/fedshop.mjs): the first instances of every template, without the excluded ones.
+  fedshop(config, { templates, instances, sets, queries }) {
+    if (sets?.length > 0 || queries?.length > 0) {
+      throw new Error('--sets and --queries are for catalogue suites; select FedShop queries with --templates');
+    }
+    const path = fromRoot(config.queries.workload);
+    if (!existsSync(path)) {
+      throw new Error(`FedShop's workload ${config.queries.workload} is missing; run suites/fedshop/setup.sh first`);
+    }
+    return selectWorkload(parseWorkload(readFileSync(path, 'utf8')), {
+      templates,
+      instances,
+      exclude: config.queries.exclude ?? [],
     });
   },
   // The imported catalogue of the realworld suite (suites/realworld/import-catalogue.mjs).

@@ -10,6 +10,10 @@ There are three kinds of profiles:
 | **Per endpoint:** `endpoints` lists restrictions per endpoint name | `P7-mixed` | Only the suite whose endpoint names it uses (WatDiv) |
 | **Archetype mix:** `mix` assigns [archetypes](#archetypes) to the endpoints of whatever suite it runs with | `simple`, `restrictive` | Any suite |
 
+Two more uniform profiles, for the FedShop suite but usable anywhere, run in real time:
+- `F1-cap`: a silent result cap of 1,000 rows, as Virtuoso truncates, without `X-SPARQL-MaxRows`;
+- `F2-rate`: 30 requests per second and 5 in flight, refused with 429 and a `Retry-After` of 10 s (rate) or 1 s (in flight).
+
 The P0–P8 profiles belong to the WatDiv suite and compress time about 10× (see the [main README](../README.md#restriction-profiles)). The archetypes and mixes described here are **suite-agnostic** and run in **real time**: every limit that binds acts per second or on the number of requests in flight, so no compression is needed.
 
 ## The two default benchmark profiles
@@ -20,6 +24,7 @@ The P0–P8 profiles belong to the WatDiv suite and compress time about 10× (se
 | **`restrictive`** | Hard mode: every archetype, with only 5% of the endpoints open | open 1, Virtuoso defaults 2, DBpedia 1, Wikidata 2, UniProt 2, CDN 1, nginx 2, usage tokens 2, identified (email) 1, identified (User-Agent) 1, zero tolerance 1, tarpit 1, degrade under load 2, shared budget 1 |
 
 - **Seeds.** Each mix exists with seeds 1, 2 and 3: `simple`, `simple-s2` and `simple-s3`, and the same for `restrictive`. The seed decides which endpoint gets which archetype, and draws per-endpoint values, such as the result caps of Virtuoso endpoints.
+- **Partial advertising.** `restrictive-partial` is `restrictive` (seed 1) where only half of the endpoints advertise their restrictions; the others enforce them without describing them. Half of each group (such as vendors and rating sites) per block of 20 advertises, chosen with the seed. A mix gets such a profile with `"partial": { "advertiseShare": 0.5 }`. The proxy's `GET /assignment?profile=<id>` lists the endpoints that advertise.
 - **One archetype alone.** Every archetype is also a uniform profile, `archetype-<id>`, for example `archetype-zero-tolerance`. These show how an engine copes with one kind of restriction on every endpoint.
 - **Every suite can use them.** The harness offers the mixes and the `archetype-*` profiles for every suite, whether or not the suite lists them: `node harness/run.mjs --suite <name> --profiles restrictive,archetype-tarpit`.
 

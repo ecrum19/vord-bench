@@ -1,0 +1,49 @@
+# The fedshop suite: one Virtuoso 7.2.13 with FedShop's database (all 200 members, one named graph each),
+# behind vord-proxy, which gives every member its own port and emulates the restriction profiles.
+# Run suites/fedshop/setup.sh first: it fetches the database and starts both. Paths are relative to this file.
+# Everything listens on 127.0.0.1 only.
+name: vord-bench-fedshop
+
+services:
+  virtuoso:
+    # FedShop's pinned version, by digest (recorded on 9 December 2026).
+    image: openlink/virtuoso-opensource-7:7.2.13-alpine@sha256:2c7453b3e401bca274f46972117a18cf1965c6b30afb9b8c86cb4340c0c9ba70
+    # Not restarted after a reboot: it holds about 4 GB of memory that other suites may need.
+    restart: "no"
+    # The image writes these into virtuoso.ini only when it creates the file; setup.sh checks the file (§4.1):
+    # the store itself never restricts (no row cap, no timeouts), with 20 server threads.
+    environment:
+      DBA_PASSWORD: dba
+      SPARQL_UPDATE: "false"
+      VIRT_Parameters_NumberOfBuffers: "680000"
+      VIRT_Parameters_MaxDirtyBuffers: "500000"
+      VIRT_Parameters_MaxQueryMem: 2G
+      VIRT_Parameters_CheckpointInterval: "0"
+      VIRT_Parameters_ServerThreads: "20"
+      VIRT_Parameters_MaxClientConnections: "20"
+      VIRT_HTTPServer_ServerThreads: "20"
+      VIRT_HTTPServer_MaxClientConnections: "20"
+      VIRT_SPARQL_ResultSetMaxRows: "0"
+      VIRT_SPARQL_MaxQueryExecutionTime: "0"
+      VIRT_SPARQL_MaxQueryCostEstimationTime: "0"
+    volumes: [ "../../data/fedshop/db:/database" ]
+    # Published for computing the ground truth directly, bypassing the proxy.
+    ports: [ "127.0.0.1:8890:8890" ]
+
+  proxy:
+    image: node:24.15.0-alpine
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    restart: "no"
+    working_dir: /app
+    command: node proxy/vord-proxy.mjs --config endpoints.json --profiles profiles --log /logs/requests.jsonl
+    volumes:
+      - "../../proxy:/app/proxy:ro"
+      - "../../profiles:/app/profiles:ro"
+      - "./endpoints.json:/app/endpoints.json:ro"
+      - "../../results/proxy-fedshop:/logs"
+    # Batch 0: vendors 0-9 on 4100-4109, rating sites 0-9 on 4300-4309, the admin port on 4099.
+    ports:
+      - "127.0.0.1:4099:4099"
+      - "127.0.0.1:4100-4109:4100-4109"
+      - "127.0.0.1:4300-4309:4300-4309"
+    depends_on: [ virtuoso ]

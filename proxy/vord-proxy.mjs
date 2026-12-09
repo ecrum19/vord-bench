@@ -24,6 +24,9 @@
  * 2. safety: limits per upstream host that protect real endpoints (rate, concurrency, budget, breaker, kill switch).
  * 3. upstream: the request to the upstream (GET or POST, configured headers, default graph, timeout parameter),
  *    streamed back through a scanner that counts and truncates results; or a recorded response (replay).
+ *    For a local store, the upstream may be configured to send a request once more after a broken connection
+ *    (socketRetry), and to remove inline data blocks without variables and with one empty row, which some stores
+ *    reject (rewriteEmptyValues); both are logged.
  *    Pass-through upstreams (live public endpoints) get the client's request unchanged (method, headers and body,
  *    without the run header), and the client gets the upstream's response unchanged (status, headers and body),
  *    with two exceptions: the upstream's URL in its service description is mapped to the member's URL (so that a
@@ -44,11 +47,11 @@ import { endpointList, resolveProfiles, seededRandom } from './lib/archetypes.mj
 import { DESCRIPTION_MODES, loadProxyConfig, memberPath, normalizeConfig } from './lib/config.mjs';
 import { ConcurrencyGate, RateLimiter, TokenBucket } from './lib/limiter.mjs';
 import { PolicyMonitor } from './lib/policy.mjs';
-import { describedRestrictions, loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription } from './lib/profiles.mjs';
+import { advertisedRestrictions, describedRestrictions, loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription } from './lib/profiles.mjs';
 import { Recorder } from './lib/recorder.mjs';
 import { SafetyLayer } from './lib/safety.mjs';
 import { createScanner, scanAll } from './lib/scanner.mjs';
-import { getQueryForm } from './lib/sparql.mjs';
+import { getQueryForm, removeEmptyValues } from './lib/sparql.mjs';
 import { acceptFor, buildUpstreamRequest } from './lib/upstream.mjs';
 
 /**
@@ -342,13 +345,66 @@ export const emptyStats = () => ({
   byStatus: {},
   byReason: {},
   upstreamRequests: 0,
+  upstreamRetries: 0,
   replayed: 0,
+  rewritten: 0,
   safety: 0,
   safetyDelayed: 0,
   policyViolations: 0,
   methodFallbacks: 0,
   bytesOut: 0,
+  // Per member: requests, statuses, requests that identified the client, and the first failure of every kind.
+  byEndpoint: {},
 });
+
+/** Statuses that end a query at the client: errors that a client does not retry, or no longer can. */
+const FATAL_STATUSES = new Set([ 400, 403, 404, 405, 413, 500, 502, 504 ]);
+/** Statuses that ask the client to slow down; a client may retry them successfully. */
+const THROTTLE_STATUSES = new Set([ 429, 503 ]);
+
+/**
+ * The kind of failure of a logged query, for attributing a failed or incomplete run to the member that caused it
+ * (harness/lib/attribution.mjs):
+ * - safety: refused by the proxy's own safety layer, which protects the store and is not part of any profile;
+ * - fatal: an error status that ends the query;
+ * - partial: an answer that looks complete but is not (empty under load, truncated, or cut off while streaming);
+ * - throttled: 429 or 503, which a client may retry.
+ * @param {object} entry A log entry.
+ * @returns {'safety' | 'fatal' | 'partial' | 'throttled' | undefined}
+ */
+export function failureKind(entry) {
+  if (entry.kind !== 'query') {
+    return undefined;
+  }
+  if (entry.reason?.startsWith('safety-')) {
+    return 'safety';
+  }
+  if (FATAL_STATUSES.has(entry.status)) {
+    return 'fatal';
+  }
+  if (entry.degraded || entry.truncated || entry.streamAborted) {
+    return 'partial';
+  }
+  return THROTTLE_STATUSES.has(entry.status) ? 'throttled' : undefined;
+}
+
+/**
+ * Whether a request identifies its client: an email address in From, or a User-Agent with contact information.
+ * @param {Record<string, string | string[] | undefined>} headers
+ */
+export function identifiesClient(headers) {
+  return validIdentification({ identificationFormat: 'EmailAddress' }, headers.from) ||
+    validIdentification({ identificationFormat: 'ProductWithContact' }, headers['user-agent']);
+}
+
+/**
+ * Whether a failed upstream request broke on its connection before any response, so that it can be sent again.
+ * @param {Error} error
+ */
+export function isSocketError(error) {
+  const cause = error?.cause;
+  return [ 'UND_ERR_SOCKET', 'UND_ERR_CLOSED', 'ECONNRESET', 'EPIPE' ].includes(cause?.code) || cause?.name === 'SocketError';
+}
 
 /**
  * Create the request handlers of the proxy.
@@ -428,6 +484,27 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       if (entry.policy?.length > 0) {
         runStats.policyViolations++;
       }
+      if (entry.rewritten) {
+        runStats.rewritten++;
+      }
+      runStats.upstreamRetries += entry.upstream?.retries ?? 0;
+      if (entry.endpoint) {
+        const member = runStats.byEndpoint[entry.endpoint] ??= { requests: 0, byStatus: {}, identified: 0, queuedMs: 0, safetyWaitMs: 0, first: {}};
+        member.requests++;
+        member.byStatus[entry.status] = (member.byStatus[entry.status] ?? 0) + 1;
+        // Time spent waiting in the emulation (queues and tarpit delays), which slows a run without failing it.
+        member.queuedMs += entry.queuedMs ?? 0;
+        // Time spent waiting for the safety layer: the shared store's load, which no profile causes.
+        member.safetyWaitMs += entry.safetyWaitMs ?? 0;
+        if (entry.identified) {
+          member.identified++;
+        }
+        const kind = failureKind(entry);
+        if (kind && !member.first[kind]) {
+          // When the client received it (the request's start is in the log).
+          member.first[kind] = { at: clock(), status: entry.status, reason: entry.reason };
+        }
+      }
     }
     if (entry.upstream?.source === 'live') {
       runStats.upstreamRequests++;
@@ -487,9 +564,19 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
     if (!query) {
       return serveServiceDescription(`http://${req.headers.host}${url.pathname}`);
     }
+    if (member.upstream.rewriteEmptyValues) {
+      const rewrite = removeEmptyValues(query);
+      if (rewrite.removed > 0) {
+        query = rewrite.query;
+        entry.rewritten = { emptyValues: rewrite.removed };
+      }
+    }
 
     const form = getQueryForm(query);
     Object.assign(entry, { kind: 'query', form, bytesIn, query: query.slice(0, 2_000) });
+    if (identifiesClient(req.headers)) {
+      entry.identified = true;
+    }
     const state = getState(memberName, profile, entry.client);
     const { plan, limiters, gate, budget } = state;
     const requestMethod = requestMethodOf(req.method, req.headers['content-type']);
@@ -531,6 +618,10 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
     };
 
     let holdsSlot = false;
+    // When the request began to wait for the safety layer, and how long it waited; also logged if the client gives up,
+    // as Comunica does after 3 s for its COUNT requests.
+    let safetyStart;
+    let safetyWaitMs;
     try {
       // 1. Emulation: bans
       if (state.ban && clock() < state.ban.until) {
@@ -633,7 +724,9 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       }
 
       // 2. Safety
+      safetyStart = clock();
       const admission = await safety.admit(member.upstream, clientGone.signal);
+      safetyWaitMs = admission.waitMs;
       if (!admission.ok) {
         const body = `Request refused by the safety layer of vord-proxy: ${admission.reason}\n`;
         send(res, 503, { 'content-type': 'text/plain', 'x-vord-proxy-safety': admission.reason }, body);
@@ -649,7 +742,8 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       }
     } catch (error) {
       if (clientGone.signal.aborted) {
-        return finish(499, { reason: 'client-aborted' });
+        safetyWaitMs ??= safetyStart === undefined ? undefined : clock() - safetyStart;
+        return finish(499, { reason: 'client-aborted', safetyWaitMs });
       }
       throw error;
     } finally {
@@ -665,7 +759,7 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
         return passThroughServiceDescription();
       }
       if (path.mode === 'advertised' || member.upstream.serviceDescription !== 'passthrough') {
-        const restrictions = path.mode === 'advertised' ? describedRestrictions(profile, memberName, member) : [];
+        const restrictions = path.mode === 'advertised' ? advertisedRestrictions(profile, memberName, member) : [];
         const body = serviceDescription(endpointUrl, profile, memberName, restrictions);
         send(res, 200, { 'content-type': 'text/turtle' }, body);
         return finish(200, { kind: 'sd', bytesOut: Buffer.byteLength(body) });
@@ -894,10 +988,18 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       };
 
       let upstream;
-      try {
-        upstream = await fetchImpl(request.url, { ...request.init, signal });
-      } catch (error) {
-        return failed(error);
+      for (let attempt = 0; !upstream; attempt++) {
+        try {
+          upstream = await fetchImpl(request.url, { ...request.init, signal });
+        } catch (error) {
+          // A connection that the store closed while idle: sent once more, and logged.
+          if (attempt === 0 && member.upstream.socketRetry && isSocketError(error) && !signal.aborted) {
+            upstreamInfo.retries = 1;
+            upstreamInfo.retriedAfter = error.cause?.code ?? error.message;
+            continue;
+          }
+          return failed(error);
+        }
       }
       upstreamInfo.status = upstream.status;
       safety.report(member.upstream, upstream.status);
@@ -1047,7 +1149,7 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       if (!profile) {
         return json(404, { error: `Unknown profile; use one of: ${[ ...profiles.keys() ].join(', ')}` });
       }
-      return json(200, { profile: profile.id, assignment: profile.assignment ?? null });
+      return json(200, { profile: profile.id, assignment: profile.assignment ?? null, advertised: profile.advertisedEndpoints ?? null });
     }
     if (req.method === 'GET' && url.pathname === '/safety') {
       return json(200, safety.status());

@@ -3,8 +3,8 @@ import { describe, it } from 'node:test';
 import { durationToMs } from '../proxy/lib/duration.mjs';
 import { ConcurrencyGate, SlidingWindows } from '../proxy/lib/limiter.mjs';
 import { loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription, validateProfile } from '../proxy/lib/profiles.mjs';
-import { getQueryForm, truncateResults, upstreamAccept } from '../proxy/lib/sparql.mjs';
-import { enforcementPlan } from '../proxy/vord-proxy.mjs';
+import { getQueryForm, removeEmptyValues, truncateResults, upstreamAccept } from '../proxy/lib/sparql.mjs';
+import { enforcementPlan, failureKind, identifiesClient, isSocketError } from '../proxy/vord-proxy.mjs';
 
 describe('durationToMs', () => {
   it('converts xsd:duration values', () => {
@@ -115,6 +115,15 @@ describe('SPARQL helpers', () => {
     assert.deepEqual(truncateResults('x', 'text/plain', 1), { body: 'x', rows: undefined, truncated: false });
   });
 
+  it('removes inline data blocks without variables and with one empty row', () => {
+    // As Comunica sends FedShop's q10 (PLAN-FEDSHOP.md, decision 4).
+    assert.deepEqual(removeEmptyValues('SELECT * WHERE { VALUES () { () } ?s ?p ?o }'), { query: 'SELECT * WHERE {   ?s ?p ?o }', removed: 1 });
+    assert.equal(removeEmptyValues('SELECT * WHERE { values(){()} ?s ?p ?o . VALUES ( ) {\n( )\n} }').removed, 2);
+    for (const query of [ 'SELECT * WHERE { VALUES ?x { 1 } }', 'SELECT * WHERE { VALUES (?x) { (1) } }', 'SELECT * WHERE { VALUES () { } }', 'SELECT * WHERE { VALUES () { () () } }' ]) {
+      assert.deepEqual(removeEmptyValues(query), { query, removed: 0 }, query);
+    }
+  });
+
   it('truncates N-Triples', () => {
     const body = '<a> <b> <c> .\n<a> <b> <d> .\n<a> <b> <e> .\n';
     assert.deepEqual(truncateResults(body, 'application/n-triples', 2), { body: '<a> <b> <c> .\n<a> <b> <d> .\n', rows: 2, truncated: true });
@@ -127,8 +136,9 @@ describe('profiles', () => {
 
   it('loads all profiles in the repository', () => {
     assert.deepEqual([ ...profiles.keys() ].filter(id => !id.startsWith('archetype-')), [
+      'F1-cap', 'F2-rate',
       'P0-none', 'P1-rate', 'P2-burst', 'P3-truncate', 'P4-concurrency', 'P5-timeout', 'P6-combined', 'P7-mixed', 'P8-unadvertised',
-      'real', 'restrictive', 'restrictive-s2', 'restrictive-s3', 'simple', 'simple-s2', 'simple-s3',
+      'real', 'restrictive', 'restrictive-s2', 'restrictive-s3', 'restrictive-partial', 'simple', 'simple-s2', 'simple-s3',
     ]);
   });
 
@@ -182,5 +192,40 @@ describe('profiles', () => {
       timeoutRestriction: undefined, resultLimit: undefined, resultReject: false, resultStatus: 413, resultSilent: false,
       budget: undefined, identification: [], requestMethods: [],
     });
+  });
+});
+
+describe('failure kinds and identification', () => {
+  it('classifies the failures of logged queries', () => {
+    const query = fields => ({ kind: 'query', status: 200, ...fields });
+    assert.equal(failureKind(query({ status: 503, reason: 'safety-concurrency' })), 'safety');
+    for (const status of [ 400, 403, 404, 405, 413, 500, 502, 504 ]) {
+      assert.equal(failureKind(query({ status })), 'fatal', `${status}`);
+    }
+    assert.equal(failureKind(query({ degraded: true })), 'partial');
+    assert.equal(failureKind(query({ truncated: true })), 'partial');
+    assert.equal(failureKind(query({ streamAborted: true })), 'partial');
+    assert.equal(failureKind(query({ status: 429 })), 'throttled');
+    assert.equal(failureKind(query({ status: 503 })), 'throttled');
+    assert.equal(failureKind(query({})), undefined);
+    assert.equal(failureKind({ kind: 'sd', status: 500 }), undefined);
+  });
+
+  it('recognises requests that identify their client', () => {
+    assert.equal(identifiesClient({ from: 'someone@example.org' }), true);
+    assert.equal(identifiesClient({ 'user-agent': 'client/1.0 (https://example.org/contact)' }), true);
+    assert.equal(identifiesClient({ 'user-agent': 'client/1.0 (someone@example.org)' }), true);
+    assert.equal(identifiesClient({ from: 'someone', 'user-agent': 'node' }), false);
+    assert.equal(identifiesClient({}), false);
+  });
+
+  it('recognises connections that broke before a response', () => {
+    const failure = cause => Object.assign(new TypeError('fetch failed'), { cause });
+    for (const code of [ 'UND_ERR_SOCKET', 'UND_ERR_CLOSED', 'ECONNRESET', 'EPIPE' ]) {
+      assert.equal(isSocketError(failure(Object.assign(new Error('x'), { code }))), true, code);
+    }
+    assert.equal(isSocketError(failure(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))), false);
+    assert.equal(isSocketError(new Error('aborted')), false);
+    assert.equal(isSocketError(undefined), false);
   });
 });
