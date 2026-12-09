@@ -1,0 +1,8 @@
+@prefix up: <http://example.org/up#> .
+@prefix rh: <http://example.org/rh#> .
+@prefix ex: <http://example.org/> .
+
+ex:P1 a up:Protein ; up:mnemonic "P1_HUMAN" ; up:organism ex:human ; up:catalyzes rh:R1 .
+ex:P2 a up:Protein ; up:mnemonic "P2_HUMAN" ; up:organism ex:human ; up:catalyzes rh:R2 .
+ex:P3 a up:Protein ; up:mnemonic "P3_MOUSE" ; up:organism ex:mouse ; up:catalyzes rh:R1 .
+ex:P4 a up:Protein ; up:mnemonic "P4_HUMAN" ; up:organism ex:human .

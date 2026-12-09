@@ -1,0 +1,36 @@
+{
+  "member": "idsm",
+  "endpoint": "https://idsm.elixir-czech.cz/sparql/endpoint/idsm",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 1000,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 408,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "The timeout is from the operator's published deployment configuration (web.xml: timeout 1000 s, max-timeout 9000 s, which a client can request with the timeout parameter) and engine source (408 on a timeout; 503 above the SQL size limit of 128 MiB).",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (98 KB) answered 200."
+  ],
+  "sources": [
+    {
+      "source": "idsm-src/server, service/src/main/webapp/WEB-INF/web.xml (commit 4088d65, 2026-03-20)",
+      "retrieved": "2026-11-27",
+      "url": "https://github.com/idsm-src/server/blob/main/service/src/main/webapp/WEB-INF/web.xml"
+    },
+    {
+      "source": "idsm-src/sparql, EndpointServlet.java",
+      "retrieved": "2026-11-27",
+      "url": "https://github.com/idsm-src/sparql"
+    }
+  ]
+}

@@ -138,6 +138,8 @@ The current setup, moved into `suites/watdiv` without changes in behaviour. It i
 
 ### 3.4 `realworld` (the SIB federated query catalogue)
 
+**Superseded** by [PLAN-REALWORLD.md](PLAN-REALWORLD.md) (20 November 2026), which uses the updated catalogue of 63 queries. The figures below are from the original catalogue.
+
 - **Catalogue.** It is imported from `fed-survey-results/queries`:
   - 61 queries in `no-service/` with a `# Datasources:` header, and 67 originals with `SERVICE`;
   - the metadata from `SIB_queries.csv` (toy example, known problems).

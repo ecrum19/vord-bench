@@ -1,0 +1,35 @@
+{
+  "member": "epo",
+  "endpoint": "https://data.epo.org/linked-data/query",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 60,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "The user guide gives the timeout as 'about one minute'. The fair-use policy says the endpoint is for occasional use, not a production back-end, without numbers.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 404, so there is no service description, and the URL does not end in /sparql: Comunica cannot recognise it as a SPARQL endpoint unless its source is typed."
+  ],
+  "sources": [
+    {
+      "source": "Linked open EP data user guide v1.4 (2019), §3.3: 'This endpoint has a timeout of about one minute'",
+      "retrieved": "2026-11-27",
+      "url": "https://link.epo.org/web/linked_open_ep_data_user_guide_en.pdf"
+    },
+    {
+      "source": "Linked open EP data, fair use policy",
+      "retrieved": "2026-11-27",
+      "url": "https://www.epo.org/en/searching-for-patents/data/linked-open-data"
+    }
+  ]
+}

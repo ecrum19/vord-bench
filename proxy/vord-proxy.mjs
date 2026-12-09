@@ -7,6 +7,8 @@
  *   http://localhost:<port>/<profile>/sparql             restrictions advertised in the service description
  *   http://localhost:<port>/<profile>/provided/sparql    not advertised; served as a VoRD file on the admin port
  *   http://localhost:<port>/<profile>/none/sparql        not described at all, only enforced
+ * A pass-through member's path ends in its endpoint's path instead of /sparql (as in /real/api/metrin-kg), so that
+ * Comunica recognises it as it recognises the endpoint itself.
  * Requests without a query obtain the service description.
  *
  * A query passes through three layers:
@@ -22,21 +24,27 @@
  * 2. safety: limits per upstream host that protect real endpoints (rate, concurrency, budget, breaker, kill switch).
  * 3. upstream: the request to the upstream (GET or POST, configured headers, default graph, timeout parameter),
  *    streamed back through a scanner that counts and truncates results; or a recorded response (replay).
+ *    Pass-through upstreams (live public endpoints) get the client's request unchanged (method, headers and body,
+ *    without the run header), and the client gets the upstream's response unchanged (status, headers and body),
+ *    with two exceptions: the upstream's URL in its service description is mapped to the member's URL (so that a
+ *    client that follows its sd:endpoint keeps querying through the proxy), and a POST that such an upstream refuses
+ *    with its methodFallback status is sent once more as a GET. That GET counts against the host's safety budget and
+ *    rate, and the expected refusal does not count for its breaker.
  * Every request is logged with its run (from a request header, or else the run set on the admin port),
  * the emulated and upstream outcomes, bytes, rows, waits and violations of the upstream's published policy.
  */
 import { once } from 'node:events';
-import { createWriteStream, readFileSync } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { endpointList, resolveProfiles, seededRandom } from './lib/archetypes.mjs';
-import { DESCRIPTION_MODES, normalizeConfig } from './lib/config.mjs';
+import { DESCRIPTION_MODES, loadProxyConfig, memberPath, normalizeConfig } from './lib/config.mjs';
 import { ConcurrencyGate, RateLimiter, TokenBucket } from './lib/limiter.mjs';
 import { PolicyMonitor } from './lib/policy.mjs';
-import { loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription } from './lib/profiles.mjs';
+import { describedRestrictions, loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription } from './lib/profiles.mjs';
 import { Recorder } from './lib/recorder.mjs';
 import { SafetyLayer } from './lib/safety.mjs';
 import { createScanner, scanAll } from './lib/scanner.mjs';
@@ -77,7 +85,28 @@ export function enforcementPlan(restrictions) {
     resultSilent: resultSizeRestriction?.emulation.silent === true,
     budget: minBy(budgets, 'maxValue'),
     identification: hard.filter(restriction => restriction.type === 'IdentificationRestriction'),
+    requestMethods: hard.filter(restriction => restriction.type === 'RequestMethodRestriction'),
   };
+}
+
+/**
+ * The way in which a request sends its query, as a VoRD request method.
+ * @param {string} method The HTTP method.
+ * @param {string | undefined} contentType The content type of the request.
+ * @returns {string | undefined} QueryViaGet, QueryViaUrlEncodedPost or QueryViaDirectPost, or undefined for other ways.
+ */
+export function requestMethodOf(method, contentType) {
+  if (method === 'GET') {
+    return 'QueryViaGet';
+  }
+  const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  if (method === 'POST' && type === 'application/x-www-form-urlencoded') {
+    return 'QueryViaUrlEncodedPost';
+  }
+  if (method === 'POST' && type === 'application/sparql-query') {
+    return 'QueryViaDirectPost';
+  }
+  return undefined;
 }
 
 const EMAIL = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/u;
@@ -145,13 +174,17 @@ export function emptyAnswer(form, query) {
  * @param {string} pathname
  * @returns {{ profileId: string, mode: string } | undefined}
  */
-export function parseEndpointPath(pathname) {
-  const parts = pathname.split('/').slice(1);
-  if (parts.length === 2 && parts[1] === 'sparql') {
-    return { profileId: parts[0], mode: 'advertised' };
+export function parseEndpointPath(pathname, endpointPath = '/sparql') {
+  const [ , profileId, rest ] = /^\/([^/]+)(\/.*)?$/u.exec(pathname) ?? [];
+  if (!profileId) {
+    return undefined;
   }
-  if (parts.length === 3 && parts[2] === 'sparql' && DESCRIPTION_MODES.includes(parts[1])) {
-    return { profileId: parts[0], mode: parts[1] };
+  if (rest === endpointPath) {
+    return { profileId, mode: 'advertised' };
+  }
+  const [ , mode, remainder ] = /^\/([^/]+)(\/.*)$/u.exec(rest ?? '') ?? [];
+  if (DESCRIPTION_MODES.includes(mode) && remainder === endpointPath) {
+    return { profileId, mode };
   }
   return undefined;
 }
@@ -160,9 +193,146 @@ export function parseEndpointPath(pathname) {
  * Whether a profile describes restrictions for a member, which are advertised or served as a VoRD file.
  * @param {object} profile
  * @param {string} memberName
+ * @param {object} [member] The member in a normalized configuration, for the policy of its upstream.
  */
-export function describesRestrictions(profile, memberName) {
-  return profile.advertise !== false && restrictionsFor(profile, memberName).length > 0;
+export function describesRestrictions(profile, memberName, member) {
+  return describedRestrictions(profile, memberName, member).length > 0;
+}
+
+/** Request headers that are not forwarded: hop-by-hop headers, and the ones that fetch sets itself. */
+const REQUEST_HEADERS_SKIPPED = new Set([ 'host', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization',
+  'transfer-encoding', 'te', 'trailer', 'upgrade', 'content-length' ]);
+/** The content codings that fetch decodes: a client's Accept-Encoding that lists only these is forwarded. */
+const DECODED_CODINGS = new Set([ 'gzip', 'x-gzip', 'deflate', 'br', 'identity' ]);
+
+/**
+ * Whether fetch decodes every content coding that an Accept-Encoding header lists (the proxy passes responses back
+ * decoded, so it cannot let an upstream use a coding that fetch would leave encoded).
+ * @param {string} value
+ */
+export function decodableAcceptEncoding(value) {
+  const codings = value.split(',').map(part => part.split(';')[0].trim().toLowerCase()).filter(Boolean);
+  return codings.length > 0 && codings.every(coding => DECODED_CODINGS.has(coding));
+}
+/** Response headers that are not passed back: hop-by-hop headers, and the encoding that fetch has already decoded. */
+const RESPONSE_HEADERS_SKIPPED = new Set([ 'connection', 'keep-alive', 'transfer-encoding', 'content-encoding', 'content-length' ]);
+
+/**
+ * The headers of a client's request, as forwarded to a pass-through upstream.
+ * @param {Record<string, string | string[] | undefined>} headers Node's incoming headers.
+ * @param {string} runHeader The proxy's own header, which is not forwarded.
+ * @param {{ asGet?: boolean }} [options] Drop the content type when a POST is sent as a GET.
+ */
+export function forwardedRequestHeaders(headers, runHeader, { asGet = false } = {}) {
+  const forwarded = {};
+  for (const [ name, value ] of Object.entries(headers)) {
+    if (value === undefined || REQUEST_HEADERS_SKIPPED.has(name) || name === runHeader || (asGet && name === 'content-type')) {
+      continue;
+    }
+    const joined = Array.isArray(value) ? value.join(', ') : value;
+    // Otherwise fetch sends its own.
+    if (name === 'accept-encoding' && !decodableAcceptEncoding(joined)) {
+      continue;
+    }
+    forwarded[name] = joined;
+  }
+  return forwarded;
+}
+
+/**
+ * The headers of an upstream's response, as passed back to the client.
+ * @param {Headers} headers
+ */
+export function forwardedResponseHeaders(headers) {
+  const passed = {};
+  for (const [ name, value ] of headers) {
+    if (RESPONSE_HEADERS_SKIPPED.has(name)) {
+      continue;
+    }
+    // Headers combines repeated headers, except Set-Cookie, which it yields once per cookie.
+    if (name === 'set-cookie') {
+      (passed[name] ??= []).push(value);
+    } else {
+      passed[name] = value;
+    }
+  }
+  return passed;
+}
+
+/** IRIs in a document: in angle brackets, in quotes or in text. */
+const IRI_PATTERN = /https?:\/\/[^\s<>"'{}|\\^`]+/gu;
+/** The text before an IRI in a declaration: Turtle and SPARQL prefixes and bases, XML namespaces and bases, JSON-LD. */
+const DECLARATION = /(?:(?:^|\s)@?prefix\s+[\w.-]*:\s*<|(?:^|\s)@?base\s*<|xmlns(?::[\w.-]+)?\s*=\s*["']|xml:base\s*=\s*["']|"@(?:vocab|base)"\s*:\s*")$/iu;
+/** Content types that are not text, whose bodies are never rewritten. */
+const BINARY_TYPE = /^(?:image|audio|video|font)\/|octet-stream|zip|pdf/iu;
+
+/**
+ * Map an upstream's own URLs in its service description to the member's URL, as a reverse proxy maps its upstream's
+ * Location headers. Comunica sends its queries to the sd:endpoint of a description (of a blank node or of the URL it
+ * fetched), so without this, a client would fetch the description through the proxy and then query the upstream past
+ * it. With it, the description relates to the member's URL as the original relates to the upstream's URL.
+ * - An IRI is the upstream's if it equals the upstream's URL or one of its aliases, with or without a trailing slash,
+ *   over http or https; its query or fragment is kept (https://e.org/sparql#service becomes
+ *   http://localhost:3200/real/sparql#service).
+ * - Prefix, base and namespace declarations are kept, so that the description's other IRIs do not change.
+ * @param {Buffer} body
+ * @param {string | string[]} upstreamUrls The upstream's URL, and its aliases.
+ * @param {string} memberUrl The URL of the member that the client used.
+ * @param {string} [contentType]
+ * @returns {{ body: Buffer, rewritten: number }}
+ */
+export function rewriteEndpointIris(body, upstreamUrls, memberUrl, contentType = '') {
+  if (BINARY_TYPE.test(contentType)) {
+    return { body, rewritten: 0 };
+  }
+  const key = value => value.replace(/^https?:\/\//iu, '').replace(/\/$/u, '').toLowerCase();
+  const endpoints = new Set([ upstreamUrls ].flat().map(key));
+  const text = body.toString('utf8');
+  let rewritten = 0;
+  const result = text.replace(IRI_PATTERN, (iri, offset) => {
+    const [ , base, rest ] = /^([^?#]*)(.*)$/su.exec(iri);
+    if (!endpoints.has(key(base)) || DECLARATION.test(text.slice(Math.max(0, offset - 100), offset))) {
+      return iri;
+    }
+    rewritten++;
+    return `${memberUrl}${rest}`;
+  });
+  return { body: rewritten > 0 ? Buffer.from(result, 'utf8') : body, rewritten };
+}
+
+/**
+ * The request to a pass-through upstream for a client's request: the same method, parameters, headers and body.
+ * @param {object} upstream A normalized upstream.
+ * @param {{ method: string, url: URL, headers: object, body?: Buffer }} incoming The client's request.
+ * @param {string} runHeader
+ * @param {'GET'} [as] Send a POST as a GET instead (the method fallback): its parameters move to the query string.
+ * @returns {{ url: string, init: RequestInit }}
+ */
+export function passThroughRequest(upstream, incoming, runHeader, as) {
+  // The client's query string is appended as it was encoded (re-encoding it would change, say, %20 into +).
+  const target = new URL(upstream.url);
+  target.hash = '';
+  const parameters = [ target.search.slice(1), incoming.url.search.slice(1) ];
+  target.search = '';
+  const urlWith = list => {
+    const query = list.filter(Boolean).join('&');
+    return query ? `${target.href}?${query}` : target.href;
+  };
+  if (incoming.method !== 'POST' || as !== 'GET') {
+    return {
+      url: urlWith(parameters),
+      init: {
+        method: incoming.method,
+        headers: forwardedRequestHeaders(incoming.headers, runHeader),
+        body: incoming.method === 'POST' ? incoming.body : undefined,
+      },
+    };
+  }
+  // A form-encoded body is already a query string; a SPARQL query body becomes its query parameter (encoded as
+  // Comunica encodes the query of a GET).
+  const body = incoming.body?.toString('utf8') ?? '';
+  parameters.push((incoming.headers['content-type'] ?? '').includes('application/sparql-query') ? `query=${encodeURIComponent(body)}` : body);
+  return { url: urlWith(parameters), init: { method: 'GET', headers: forwardedRequestHeaders(incoming.headers, runHeader, { asGet: true }) }};
 }
 
 export const emptyStats = () => ({
@@ -174,7 +344,9 @@ export const emptyStats = () => ({
   upstreamRequests: 0,
   replayed: 0,
   safety: 0,
+  safetyDelayed: 0,
   policyViolations: 0,
+  methodFallbacks: 0,
   bytesOut: 0,
 });
 
@@ -247,6 +419,12 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       if (entry.reason?.startsWith('safety-')) {
         runStats.safety++;
       }
+      if (entry.safetyWaitMs > 0) {
+        runStats.safetyDelayed++;
+      }
+      if (entry.upstream?.methodFallback) {
+        runStats.methodFallbacks++;
+      }
       if (entry.policy?.length > 0) {
         runStats.policyViolations++;
       }
@@ -265,11 +443,11 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
     const start = clock();
     const member = config.members[memberName];
     const url = new URL(req.url, `http://${req.headers.host}`);
-    const path = parseEndpointPath(url.pathname);
+    const path = parseEndpointPath(url.pathname, member.upstream.memberPath);
     const profile = path && profiles.get(path.profileId);
     if (!profile) {
-      return send(res, 404, { 'content-type': 'text/plain' }, 'Unknown endpoint path. Use /<profile>/sparql or ' +
-        `/<profile>/<${DESCRIPTION_MODES.join('|')}>/sparql with one of: ${[ ...profiles.keys() ].join(', ')}\n`);
+      return send(res, 404, { 'content-type': 'text/plain' }, `Unknown endpoint path. Use /<profile>${member.upstream.memberPath} or ` +
+        `/<profile>/<${DESCRIPTION_MODES.join('|')}>${member.upstream.memberPath} with one of: ${[ ...profiles.keys() ].join(', ')}\n`);
     }
     // The client going away stops waiting and aborts the upstream request.
     const clientGone = new AbortController();
@@ -297,12 +475,15 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
 
     let query;
     let bytesIn;
+    let body;
     try {
-      ({ query, bytesIn } = await readQuery(req, url));
+      ({ query, bytesIn, body } = await readQuery(req, url));
     } catch (error) {
       send(res, 400, { 'content-type': 'text/plain' }, `${error.message}\n`);
       return finish(400, { kind: 'query', reason: 'bad-request' });
     }
+    // The client's request, which pass-through upstreams receive unchanged.
+    const incoming = { method: req.method, url, headers: req.headers, body };
     if (!query) {
       return serveServiceDescription(`http://${req.headers.host}${url.pathname}`);
     }
@@ -311,12 +492,13 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
     Object.assign(entry, { kind: 'query', form, bytesIn, query: query.slice(0, 2_000) });
     const state = getState(memberName, profile, entry.client);
     const { plan, limiters, gate, budget } = state;
-    politeness = policy.arrive(member.upstream);
+    const requestMethod = requestMethodOf(req.method, req.headers['content-type']);
+    politeness = policy.arrive(member.upstream, requestMethod);
     // The cost of the request for a usage budget, charged on arrival and completed with the cost of its results.
     let cost = 0;
     const budgetHeaders = () => budget ? budget.headers(cost, clock()) : {};
-    const reject = (status, reason, retryAfterMs, fields) => {
-      const headers = { 'content-type': 'text/plain', ...budgetHeaders() };
+    const reject = (status, reason, retryAfterMs, fields, extraHeaders = {}) => {
+      const headers = { 'content-type': 'text/plain', ...budgetHeaders(), ...extraHeaders };
       if (retryAfterMs !== undefined) {
         headers['retry-after'] = String(Math.max(1, Math.ceil(retryAfterMs / 1_000)));
       }
@@ -369,6 +551,16 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
           return reject(restriction.statusCode ?? 403, 'identity-switch');
         }
         state.identity.set(restriction.identificationHeader, identity);
+      }
+      // Request methods: queries sent in a way that the endpoint does not accept are refused (405 names the others).
+      for (const restriction of plan.requestMethods) {
+        if (!restriction.allowedRequestMethods.includes(requestMethod)) {
+          violate(restriction);
+          const status = restriction.statusCode ?? 405;
+          const allow = [ ...new Set(restriction.allowedRequestMethods.map(way => way === 'QueryViaGet' ? 'GET' : 'POST')) ];
+          return reject(status, 'request-method', undefined, { requestMethod: requestMethod ?? req.method },
+            status === 405 ? { allow: allow.join(', ') } : {});
+        }
       }
       // Rate and quota restrictions
       for (const limiter of limiters) {
@@ -434,7 +626,8 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       }
 
       const accept = acceptFor(member.upstream, form);
-      const recorded = await recorder.lookup(memberName, query, accept);
+      // Pass-through upstreams are live only.
+      const recorded = member.upstream.passThrough ? undefined : await recorder.lookup(memberName, query, accept);
       if (recorded) {
         return await replay(recorded);
       }
@@ -448,7 +641,9 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       }
       // 3. Upstream
       try {
-        return await forward(admission, accept);
+        return member.upstream.passThrough ?
+          await forwardPassThrough(admission) :
+          await forward(admission, accept);
       } finally {
         admission.release();
       }
@@ -466,9 +661,12 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
     }
 
     async function serveServiceDescription(endpointUrl) {
+      if (member.upstream.passThrough) {
+        return passThroughServiceDescription();
+      }
       if (path.mode === 'advertised' || member.upstream.serviceDescription !== 'passthrough') {
-        const described = path.mode === 'advertised' ? profile : { ...profile, advertise: false };
-        const body = serviceDescription(endpointUrl, described, memberName);
+        const restrictions = path.mode === 'advertised' ? describedRestrictions(profile, memberName, member) : [];
+        const body = serviceDescription(endpointUrl, profile, memberName, restrictions);
         send(res, 200, { 'content-type': 'text/turtle' }, body);
         return finish(200, { kind: 'sd', bytesOut: Buffer.byteLength(body) });
       }
@@ -494,6 +692,122 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       } finally {
         admission.release();
       }
+    }
+
+    // The service description of a pass-through upstream: the client's own request, and the upstream's own answer.
+    async function passThroughServiceDescription() {
+      const admission = await safety.admit(member.upstream, clientGone.signal);
+      if (!admission.ok) {
+        send(res, 503, { 'content-type': 'text/plain', 'x-vord-proxy-safety': admission.reason }, '');
+        return finish(503, { kind: 'sd', reason: `safety-${admission.reason}` });
+      }
+      try {
+        const request = passThroughRequest(member.upstream, incoming, config.runHeader);
+        const response = await fetchImpl(request.url, { ...request.init, signal: AbortSignal.any([ clientGone.signal, admission.signal ]) });
+        safety.report(member.upstream, response.status);
+        const answer = Buffer.from(await response.arrayBuffer());
+        // The upstream's URL in its description becomes the URL that the client used.
+        const { body, rewritten } = response.ok ?
+          rewriteEndpointIris(answer, [ member.upstream.url, ...member.upstream.endpointAliases ?? [] ],
+            `http://${req.headers.host}${url.pathname}`, response.headers.get('content-type') ?? '') :
+          { body: answer, rewritten: 0 };
+        send(res, response.status, forwardedResponseHeaders(response.headers), body);
+        return finish(response.status, {
+          kind: 'sd', bytesOut: body.length, sdRewritten: rewritten || undefined, upstream: { source: 'live', status: response.status, bytes: answer.length },
+        });
+      } catch (error) {
+        if (clientGone.signal.aborted) {
+          return finish(499, { kind: 'sd', reason: 'client-aborted' });
+        }
+        safety.report(member.upstream, 'error');
+        send(res, 502, { 'content-type': 'text/plain' }, `Upstream error: ${error.message}\n`);
+        return finish(502, { kind: 'sd', reason: 'upstream', upstream: { source: 'live', error: error.message }});
+      } finally {
+        admission.release();
+      }
+    }
+
+    // A query to a pass-through upstream: forwarded and answered unchanged; the results are only counted.
+    async function forwardPassThrough(admission) {
+      const signal = AbortSignal.any([ clientGone.signal, admission.signal ]);
+      const upstreamStart = clock();
+      const upstreamInfo = { source: 'live', bytes: 0 };
+      const fields = () => ({ safetyWaitMs: admission.waitMs, upstream: upstreamInfo });
+      const stopTiming = () => {
+        upstreamInfo.ms ??= clock() - upstreamStart;
+        entry.upstreamMs = upstreamInfo.ms;
+      };
+      const failed = error => {
+        stopTiming();
+        if (clientGone.signal.aborted) {
+          throw error;
+        }
+        const killed = admission.signal.aborted;
+        if (!killed) {
+          safety.report(member.upstream, 'error');
+        }
+        upstreamInfo.error = killed ? 'stopped by the kill switch' : error.message;
+        if (res.headersSent) {
+          res.destroy();
+          return finish(res.statusCode, { reason: killed ? 'safety-killed' : 'upstream', streamAborted: true, ...fields() });
+        }
+        const message = `Upstream error: ${upstreamInfo.error}\n`;
+        send(res, killed ? 503 : 502, { 'content-type': 'text/plain' }, message);
+        return finish(killed ? 503 : 502, { reason: killed ? 'safety-killed' : 'upstream', bytesOut: Buffer.byteLength(message), ...fields() });
+      };
+
+      let response;
+      try {
+        let request = passThroughRequest(member.upstream, incoming, config.runHeader);
+        response = await fetchImpl(request.url, { ...request.init, signal });
+        const fallback = member.upstream.methodFallback;
+        if (fallback && incoming.method === 'POST' && response.status === fallback.status) {
+          // The upstream refuses POST requests: the same request once more as a GET. The refusal is expected, so the
+          // breaker does not count it; the GET counts as one more request against the host's rate and budget.
+          await response.arrayBuffer().catch(() => undefined);
+          upstreamInfo.methodFallback = { refused: response.status, retriedAs: 'GET' };
+          const refusal = safety.again(member.upstream);
+          if (refusal) {
+            stopTiming();
+            const body = `Request refused by the safety layer of vord-proxy: ${refusal}\n`;
+            send(res, 503, { 'content-type': 'text/plain', 'x-vord-proxy-safety': refusal }, body);
+            return finish(503, { reason: `safety-${refusal}`, bytesOut: Buffer.byteLength(body), ...fields() });
+          }
+          request = passThroughRequest(member.upstream, incoming, config.runHeader, 'GET');
+          response = await fetchImpl(request.url, { ...request.init, signal });
+        }
+      } catch (error) {
+        return failed(error);
+      }
+      upstreamInfo.status = response.status;
+      upstreamInfo.retryAfter = response.headers.get('retry-after') ?? undefined;
+      upstreamInfo.maxRows = response.headers.get('x-sparql-maxrows') ?? undefined;
+      safety.report(member.upstream, response.status);
+      const scanner = response.ok ? createScanner(response.headers.get('content-type') ?? '') : undefined;
+      const decoder = new TextDecoder();
+      let bytesOut = 0;
+      try {
+        res.writeHead(response.status, forwardedResponseHeaders(response.headers));
+        for await (const chunk of response.body ?? []) {
+          upstreamInfo.bytes += chunk.length;
+          if (scanner && !scanner.done) {
+            scanner.push(decoder.decode(chunk, { stream: true }));
+          }
+          bytesOut += chunk.length;
+          if (!res.write(chunk)) {
+            await once(res, 'drain', { signal });
+          }
+        }
+        if (scanner && !scanner.done) {
+          scanner.push(decoder.decode());
+          scanner.end();
+        }
+      } catch (error) {
+        return failed(error);
+      }
+      stopTiming();
+      res.end();
+      return finish(response.status, { rows: scanner?.rows, bytesOut, reason: response.ok ? undefined : 'upstream', ...fields() });
     }
 
     async function replay(entryRecorded) {
@@ -720,12 +1034,13 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
       const [ , profileId, memberName ] = vord;
       const profile = profiles.get(profileId);
       const member = config.members[memberName];
-      if (!profile || !member || !describesRestrictions(profile, memberName)) {
+      if (!profile || !member || !describesRestrictions(profile, memberName, member)) {
         return send(res, 404, { 'content-type': 'text/plain' }, `No restrictions to describe for ${memberName} under ${profileId}\n`);
       }
       // The same description as the advertised one, for the endpoint URL of the provided mode.
-      const endpointUrl = `${config.publicBaseUrl}:${member.port}/${profileId}/provided/sparql`;
-      return send(res, 200, { 'content-type': 'text/turtle' }, serviceDescription(endpointUrl, profile, memberName));
+      const endpointUrl = `${config.publicBaseUrl}:${member.port}${memberPath(member, profileId, 'provided')}`;
+      return send(res, 200, { 'content-type': 'text/turtle' },
+        serviceDescription(endpointUrl, profile, memberName, describedRestrictions(profile, memberName, member)));
     }
     if (req.method === 'GET' && url.pathname === '/assignment') {
       const profile = profiles.get(url.searchParams.get('profile') ?? '');
@@ -759,6 +1074,10 @@ export function createProxy({ config, profiles: rawProfiles, log = () => {}, clo
   return { handleEndpoint, handleAdmin, getRunStats, states, safety, policy, recorder, profiles };
 }
 
+/**
+ * Read the query of a request. The raw body is kept, for pass-through upstreams.
+ * @returns {Promise<{ query?: string, bytesIn: number, body?: Buffer }>}
+ */
 async function readQuery(req, url) {
   if (req.method === 'GET') {
     return { query: url.searchParams.get('query') ?? undefined, bytesIn: 0 };
@@ -774,10 +1093,10 @@ async function readQuery(req, url) {
   const body = raw.toString('utf8');
   const contentType = req.headers['content-type'] ?? '';
   if (contentType.includes('application/sparql-query')) {
-    return { query: body, bytesIn: raw.length };
+    return { query: body, bytesIn: raw.length, body: raw };
   }
   if (contentType.includes('application/x-www-form-urlencoded')) {
-    return { query: new URLSearchParams(body).get('query') ?? undefined, bytesIn: raw.length };
+    return { query: new URLSearchParams(body).get('query') ?? undefined, bytesIn: raw.length, body: raw };
   }
   throw new Error(`Unsupported content type ${contentType}`);
 }
@@ -854,14 +1173,16 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       log: { type: 'string' },
       record: { type: 'string' },
       replay: { type: 'string' },
+      // The address to listen on: 127.0.0.1 keeps a proxy for live endpoints from being used by others.
+      host: { type: 'string', default: '0.0.0.0' },
     },
   });
-  const config = JSON.parse(readFileSync(resolve(values.config), 'utf8'));
+  const config = loadProxyConfig(resolve(values.config));
   if (values.record || values.replay) {
     config.recording = { ...config.recording, mode: values.record ? 'record' : 'replay', dir: values.record ?? values.replay };
   }
   const profiles = loadProfiles(resolve(values.profiles));
-  const { ports } = await startProxy({ config, profiles, logPath: values.log });
+  const { ports } = await startProxy({ config, profiles, logPath: values.log, host: values.host });
   process.stdout.write(`vord-proxy: ${Object.entries(ports).map(([ name, port ]) => `${name}:${port}`).join(', ')}; ` +
     `profiles: ${[ ...profiles.keys() ].join(', ')}\n`);
   for (const signal of [ 'SIGINT', 'SIGTERM' ]) {

@@ -1,0 +1,51 @@
+{
+  "metadata": {
+    "description": "Expected results of the fixture catalogue."
+  },
+  "data": {
+    "http://example.org/fixture/core-join": {
+      "id": "core-join",
+      "target": "http://127.0.0.1:7911/query",
+      "expected": {
+        "outcome": "ok",
+        "resultCount": 3,
+        "durationSeconds": 0.1
+      }
+    },
+    "http://example.org/fixture/core-optional": {
+      "id": "core-optional",
+      "target": "http://127.0.0.1:7911/query",
+      "expected": {
+        "outcome": "ok",
+        "resultCount": 3,
+        "durationSeconds": 0.1
+      }
+    },
+    "http://example.org/fixture/core-limit": {
+      "id": "core-limit",
+      "target": "http://127.0.0.1:7911/query",
+      "expected": {
+        "outcome": "ok",
+        "resultCount": 2,
+        "durationSeconds": 0.1
+      }
+    },
+    "http://example.org/fixture/empty": {
+      "id": "empty",
+      "target": "http://127.0.0.1:7911/query",
+      "expected": {
+        "outcome": "empty",
+        "resultCount": 0
+      }
+    },
+    "http://example.org/fixture/rescue-dead": {
+      "id": "rescue-dead",
+      "target": "http://127.0.0.1:7911/query",
+      "expected": {
+        "outcome": "fails",
+        "resultCount": null,
+        "failure": "The SERVICE endpoint does not answer."
+      }
+    }
+  }
+}

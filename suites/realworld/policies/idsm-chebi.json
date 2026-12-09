@@ -1,0 +1,12 @@
+{
+  "member": "idsm-chebi",
+  "endpoint": "https://idsm.elixir-czech.cz/sparql/endpoint/chebi",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "The operator's deployment configuration sets no timeout for this endpoint; the engine's default (1000 s) is inferred from its source, so it is not described.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 200 with an empty body (application/n-quads). The URL does not end in /sparql, so Comunica reads the endpoint as an empty RDF document, and its patterns get no results, unless its source is typed (shown by the local check)."
+  ],
+  "sources": []
+}

@@ -7,7 +7,7 @@ import { RateLimiter, TokenBucket } from '../proxy/lib/limiter.mjs';
 import {
   loadProfiles, normalizeRestriction, restrictionsFor, serviceDescription, validateProfile, validateRestriction,
 } from '../proxy/lib/profiles.mjs';
-import { emptyAnswer, enforcementPlan, projectedVariables, validIdentification } from '../proxy/vord-proxy.mjs';
+import { emptyAnswer, enforcementPlan, projectedVariables, requestMethodOf, validIdentification } from '../proxy/vord-proxy.mjs';
 
 const PROFILES_DIR = new URL('../profiles', import.meta.url).pathname;
 
@@ -171,10 +171,30 @@ describe('repository profiles', () => {
     assert.throws(() => validateRestriction({ ...base, type: 'RateRestriction', windowDuration: 'PT1S', penaltyThreshold: 1, penaltyDuration: 'soon' }, 'x'), /invalid penaltyDuration/u);
     assert.throws(() => validateRestriction({ ...base, type: 'CostModelRestriction', metric: 'costUnitsPerWindow', maxValue: 5 }, 'x'), /usage budgets/u);
     assert.throws(() => validateRestriction({ ...base, type: 'RateRestriction', windowDuration: 'PT1S', emulation: { cost: {}}}, 'x'), /unknown emulation parameter cost/u);
+    assert.throws(() => validateRestriction({ ...base, type: 'RequestMethodRestriction' }, 'x'), /allowedRequestMethods/u);
+    assert.throws(() => validateRestriction({ ...base, type: 'RequestMethodRestriction', allowedRequestMethods: []}, 'x'), /allowedRequestMethods/u);
+    assert.throws(() => validateRestriction({ ...base, type: 'RequestMethodRestriction', allowedRequestMethods: [ 'GET' ]}, 'x'), /allowedRequestMethods/u);
+    validateRestriction({ ...base, type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet' ]}, 'x');
+  });
+
+  it('describes request method restrictions', () => {
+    const profile = { id: 'p', restrictions: [
+      { id: 'methods', type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet', 'QueryViaDirectPost' ], hardRestriction: true },
+    ]};
+    assert.match(serviceDescription('http://localhost:4100/x/sparql', profile, 'vendor0'),
+      /a vord:Restriction, vord:RequestMethodRestriction ;\n  vord:hardRestriction "true"\^\^xsd:boolean ;\n  vord:allowedRequestMethod vord:QueryViaGet, vord:QueryViaDirectPost \./u);
   });
 });
 
 describe('emulation', () => {
+  it('names the way in which a request sends its query', () => {
+    assert.equal(requestMethodOf('GET'), 'QueryViaGet');
+    assert.equal(requestMethodOf('POST', 'application/x-www-form-urlencoded; charset=UTF-8'), 'QueryViaUrlEncodedPost');
+    assert.equal(requestMethodOf('POST', 'application/sparql-query'), 'QueryViaDirectPost');
+    assert.equal(requestMethodOf('POST'), undefined);
+    assert.equal(requestMethodOf('QUERY', 'application/sparql-query'), undefined);
+  });
+
   const rate = (extra = {}) => normalizeRestriction({ id: 'rate', type: 'RateRestriction', maxValue: 2, windowDuration: 'PT1S', ...extra });
 
   it('plans the new restrictions', () => {
@@ -183,8 +203,11 @@ describe('emulation', () => {
       { id: 'budget', type: 'CostModelRestriction', metric: 'costUnitsPerWindow', maxValue: 10, windowDuration: 'PT1M', costModel: 'm' },
       { id: 'anytime', type: 'ResponseTimeRestriction', maxValue: 60, enforcement: 'TruncateResult' },
       { id: 'results', type: 'ResultSizeRestriction', maxValue: 10, enforcement: 'TruncateResult', emulation: { silent: true }},
+      { id: 'methods', type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet' ]},
+      { id: 'advisory', type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaDirectPost' ], hardRestriction: false },
     ]);
     assert.equal(plan.identification[0].identificationHeader, 'from');
+    assert.deepEqual(plan.requestMethods.map(restriction => restriction.allowedRequestMethods), [[ 'QueryViaGet' ]]);
     assert.equal(plan.budget.maxValue, 10);
     assert.equal(plan.timeoutMs, 60_000);
     assert.equal(plan.timeoutDegrades, true);

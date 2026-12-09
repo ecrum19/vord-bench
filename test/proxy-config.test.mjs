@@ -75,6 +75,12 @@ describe('proxy configuration', () => {
     assert.deepEqual(parseEndpointPath('/P1-rate/none/sparql'), { profileId: 'P1-rate', mode: 'none' });
     assert.equal(parseEndpointPath('/P1-rate/other/sparql'), undefined);
     assert.equal(parseEndpointPath('/sparql'), undefined);
+    // A pass-through member keeps its endpoint's path.
+    assert.deepEqual(parseEndpointPath('/real/api/metrin-kg', '/api/metrin-kg'), { profileId: 'real', mode: 'advertised' });
+    assert.deepEqual(parseEndpointPath('/real/provided/sparql/endpoint/chebi', '/sparql/endpoint/chebi'), { profileId: 'real', mode: 'provided' });
+    assert.deepEqual(parseEndpointPath('/real/sparql/', '/sparql/'), { profileId: 'real', mode: 'advertised' });
+    assert.equal(parseEndpointPath('/real/sparql', '/api/metrin-kg'), undefined);
+    assert.equal(parseEndpointPath('/real/sparql', '/sparql/'), undefined);
   });
 });
 
@@ -128,6 +134,20 @@ describe('safety layer', () => {
     first.release();
     assert.deepEqual(await layer.admit(upstream), { ok: false, reason: 'budget', waitMs: 0 });
     assert.deepEqual(layer.status().hosts['example.org'].refused, { budget: 1 });
+  });
+
+  it('counts one more request under an admission against the budget, and refuses it beyond the budget', async() => {
+    const upstream = upstreams({ budget: 3 });
+    const layer = new SafetyLayer([ upstream ], { clock: () => 0 });
+    const first = await layer.admit(upstream);
+    assert.equal(layer.again(upstream), undefined);
+    first.release();
+    assert.equal(layer.status().hosts['example.org'].used, 2);
+    const second = await layer.admit(upstream);
+    assert.equal(layer.again(upstream), 'budget');
+    second.release();
+    assert.deepEqual(layer.status().hosts['example.org'].refused, { budget: 1 });
+    assert.equal(layer.status().hosts['example.org'].used, 3);
   });
 
   it('opens the breaker within its window only', () => {
@@ -187,6 +207,14 @@ describe('policy monitor', () => {
     third.done();
     now = 1_001;
     assert.deepEqual(monitor.arrive(policy).violations, []);
+  });
+
+  it('checks the ways of sending a query', () => {
+    const monitor = new PolicyMonitor();
+    const policy = upstream([{ id: 'methods', type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet' ]}]);
+    assert.deepEqual(monitor.arrive(policy, 'QueryViaGet').violations, []);
+    assert.deepEqual(monitor.arrive(policy, 'QueryViaUrlEncodedPost').violations, [ 'requestMethod' ]);
+    assert.deepEqual(monitor.arrive(policy).violations, [ 'requestMethod' ]);
   });
 
   it('checks nothing without a policy', () => {

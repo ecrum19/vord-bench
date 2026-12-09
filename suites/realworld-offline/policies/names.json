@@ -1,0 +1,22 @@
+{
+  "member": "names",
+  "endpoint": "http://127.0.0.1:7913/query",
+  "status": "fixture",
+  "restrictions": [
+    {
+      "id": "identification",
+      "type": "IdentificationRestriction",
+      "identificationHeader": "user-agent",
+      "identificationFormat": "ProductWithContact",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 403,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "Identification, as the Wikidata Query Service requires it."
+  ],
+  "sources": []
+}

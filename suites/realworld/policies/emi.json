@@ -1,0 +1,36 @@
+{
+  "member": "emi",
+  "endpoint": "https://qlever.earthmetabolome.org/api/metrin-kg",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "gateway-timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 60,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 504,
+      "evidence": "observed"
+    }
+  ],
+  "observations": [
+    "QLever behind an nginx gateway, which ends requests after 60 s with HTTP 504 (seen on 2026-11-19).",
+    "The operator's QLever configuration sets TIMEOUT = 8000s; it is not stated to be the live server's, and the gateway's 60 s ends requests first.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 404 (nginx), so there is no service description. The URL does not end in /sparql, so Comunica cannot recognise the endpoint as a SPARQL endpoint unless its source is typed: the local check shows Comunica failing on it (Request failed)."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "earth-metabolome-initiative/metrin-kg, Qlever.metrin_kg (commit 7dafe48)",
+      "retrieved": "2026-11-27",
+      "url": "https://github.com/earth-metabolome-initiative/metrin-kg/blob/main/Qlever.metrin_kg"
+    }
+  ]
+}

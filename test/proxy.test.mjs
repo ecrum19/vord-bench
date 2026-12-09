@@ -26,6 +26,12 @@ const PROFILES = new Map([
   [ 'ident', { id: 'ident', restrictions: [
     { id: 'id', type: 'IdentificationRestriction', identificationHeader: 'From', identificationFormat: 'EmailAddress', returnsStatusCode: 403, hardRestriction: true },
   ]}],
+  [ 'getonly', { id: 'getonly', restrictions: [
+    { id: 'methods', type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet' ], hardRestriction: true },
+  ]}],
+  [ 'nodirect', { id: 'nodirect', restrictions: [
+    { id: 'methods', type: 'RequestMethodRestriction', allowedRequestMethods: [ 'QueryViaGet', 'QueryViaUrlEncodedPost' ], returnsStatusCode: 403, hardRestriction: true },
+  ]}],
   [ 'agent', { id: 'agent', restrictions: [
     { id: 'id', type: 'IdentificationRestriction', identificationHeader: 'User-Agent', identificationFormat: 'ProductWithContact', hardRestriction: true },
   ]}],
@@ -356,6 +362,24 @@ describe('vord-proxy', () => {
     assert.equal(entries.at(-1).reason, 'identity-switch');
     assert.equal((await query('bench@example.org')).status, 403);
     assert.equal(entries.at(-1).reason, 'banned');
+  });
+
+  it('accepts queries only in the ways that a request method restriction allows', async() => {
+    const post = (profile, contentType, body) =>
+      fetch(`${base('a')}/${profile}/sparql`, { method: 'POST', headers: { 'content-type': contentType }, body });
+    const form = new URLSearchParams({ query: SELECT }).toString();
+    assert.match(await (await fetch(`${base('a')}/getonly/sparql`)).text(), /vord:allowedRequestMethod vord:QueryViaGet \./u);
+    assert.equal((await select('a', 'getonly')).status, 200);
+    const refused = await post('getonly', 'application/x-www-form-urlencoded', form);
+    assert.equal(refused.status, 405);
+    assert.equal(refused.headers.get('allow'), 'GET');
+    assert.equal(entries.at(-1).reason, 'request-method');
+    assert.equal(entries.at(-1).requestMethod, 'QueryViaUrlEncodedPost');
+    assert.equal((await post('getonly', 'application/sparql-query', SELECT)).status, 405);
+    assert.equal((await post('nodirect', 'application/x-www-form-urlencoded', form)).status, 200);
+    const direct = await post('nodirect', 'application/sparql-query', SELECT);
+    assert.equal(direct.status, 403);
+    assert.equal(direct.headers.get('allow'), null);
   });
 
   it('requires a User-Agent with contact information', async() => {

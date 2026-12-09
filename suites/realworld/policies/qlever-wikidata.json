@@ -1,0 +1,24 @@
+{
+  "member": "qlever-wikidata",
+  "endpoint": "https://qlever.dev/api/wikidata",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "Answered 429 Too Many Requests to the EMI endpoint's server-side SERVICE calls (catalogue query emi#examples012). The limit is not known, so it is not described.",
+    "QLever's usage page: the timeout is 'at least 600s'; heavy users are asked to run their own instance; IP addresses with very many queries are checked (no number). A lower bound, so not described.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 404, so there is no service description, and the URL does not end in /sparql: Comunica cannot recognise it as a SPARQL endpoint unless its source is typed. The suite's member URL ends in /sparql (decision 8).",
+    "Phase 0 rerun (2026-11-27, results/phase0-2026-11-27-fixed): once answered nginx's 429 Too Many Requests, without Retry-After, to a single GET without a query, although no other request had gone to qlever.dev in that run. The direct control 66 s later answered 404, and so did a re-probe about 2.5 hours later (direct, through the proxy, direct; qlever-reprobe.jsonl). A transient limit with no published rule, so not described."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "Usage and privacy information for the QLever SPARQL endpoints (wiki, edited 2025-08-06)",
+      "retrieved": "2026-11-27",
+      "url": "https://github.com/ad-freiburg/qlever/wiki/Usage-and-privacy-information-for-the-QLever-SPARQL-endpoints"
+    }
+  ]
+}

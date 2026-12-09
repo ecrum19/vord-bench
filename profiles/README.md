@@ -64,7 +64,7 @@ Restrictions mirror the VoRD terms, which the proxy serializes into the service 
 | Field | VoRD property | Notes |
 |---|---|---|
 | `id` | the restriction's IRI fragment | URL-safe |
-| `type` | `rdf:type` | `RateRestriction`, `QuotaRestriction`, `ResultSizeRestriction`, `CostModelRestriction`, `ServerLoadRestriction`, `ConcurrentRequestsRestriction`, `ResponseTimeRestriction`, `IdentificationRestriction` |
+| `type` | `rdf:type` | `RateRestriction`, `QuotaRestriction`, `ResultSizeRestriction`, `CostModelRestriction`, `ServerLoadRestriction`, `ConcurrentRequestsRestriction`, `ResponseTimeRestriction`, `IdentificationRestriction`, `RequestMethodRestriction` |
 | `metric` | `vord:metric` | e.g. `requestsPerWindow`, `concurrentRequests`, `costUnitsPerWindow` |
 | `maxValue`, `burstValue`, `minValue` | same | `burstValue` of a rate restriction: at most this many requests within `windowDuration × burstValue / maxValue`; of a usage budget: the units that can be spent at once |
 | `windowDuration`, `retryAfterHint` | same | xsd:duration, e.g. `PT1S` |
@@ -72,6 +72,7 @@ Restrictions mirror the VoRD terms, which the proxy serializes into the service 
 | `httpSignalHeader` | `vord:httpSignalHeader` | A header name, such as `retry-after` |
 | `penaltyThreshold`, `penaltyDuration` | same | Violations within `penaltyDuration` that block the client for `penaltyDuration`; blocked requests get `returnsStatusCode` (403 by default) |
 | `identificationHeader`, `identificationFormat` | same | `from` or `user-agent`; `EmailAddress` or `ProductWithContact` |
+| `allowedRequestMethods` | `vord:allowedRequestMethod` | The ways of sending a query that the endpoint accepts: `QueryViaGet`, `QueryViaUrlEncodedPost`, `QueryViaDirectPost`. Queries sent another way are refused with `returnsStatusCode` (405 by default, with `Allow`), and count as `requestMethod` violations of an upstream's policy |
 | `costModel`, `costModelDescription` | `vord:costModel` | A local name is described next to the restriction, with `dcterms:description` |
 
 `emulation` holds the parameters that the proxy needs but does not advertise:

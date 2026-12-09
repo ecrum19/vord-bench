@@ -1,0 +1,13 @@
+{
+  "member": "bioregistry",
+  "endpoint": "https://bioregistry.io/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (2 KB) answered 200.",
+    "Phase 0 rerun (2026-11-27, results/phase0-2026-11-27-fixed): the description is RDF/XML served as application/xml, with new blank-node labels in every response. Comunica parses application/xml as RDFa in XML, so it finds no sd:endpoint and queries the URL it was given, which is the endpoint.",
+    "No published usage policy found (bioregistry.io, the bioregistry README and app source)."
+  ],
+  "sources": []
+}

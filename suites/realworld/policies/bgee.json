@@ -1,0 +1,51 @@
+{
+  "member": "bgee",
+  "endpoint": "https://www.bgee.org/sparql/",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "gateway-timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 125,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 524,
+      "evidence": "observed"
+    },
+    {
+      "id": "get-only",
+      "type": "RequestMethodRestriction",
+      "allowedRequestMethods": [
+        "QueryViaGet"
+      ],
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 403,
+      "evidence": "observed"
+    }
+  ],
+  "observations": [
+    "Behind Cloudflare, which ends requests after about 125 s with HTTP 524.",
+    "Answers 403 to POST requests (with or without the trailing slash); GET works. The proxy sends a POST that Bgee refuses with 403 once more as a GET (methodFallback; decision 7 of PLAN-REALWORLD.md).",
+    "Cloudflare's bot check answers UniProt's server-side SERVICE calls with 403 (catalogue queries 49, 50, 109).",
+    "Answered 403 to GET ASK requests in the June 2026 survey runs.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the bare endpoint URL (the service description) is answered with Cloudflare's bot challenge (403, 'Just a moment...'), for the benchmark's User-Agent and for Comunica's own alike. A GET query is answered (200); a POST query is refused with 403, and the proxy's method fallback sent it once more as a GET, which was answered. Comunica continues when the description is refused, because the URL ends in /sparql/.",
+    "Phase 0 rerun (2026-11-27, results/phase0-2026-11-27-fixed/bgee-direct-post.jsonl): a POST with the query as its body (application/sparql-query) is refused with 403 too, with Cloudflare's challenge (cf-mitigated: challenge). So queries are accepted with GET only: the restriction get-only (VoRD 0.4, ecrum19/vord#5, vord:RequestMethodRestriction with vord:allowedRequestMethod vord:QueryViaGet). VoRD-aware Comunica sends its queries to Bgee with GET; baseline Comunica sends its longer ones by POST, which the proxy's method fallback sends once more as a GET.",
+    "No published usage policy found (bgee.org tutorial pages, BgeeDB/bgee_web, bgee_pipeline SPARQL-RDF README, Bgee 2024 NAR paper)."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "fed-survey-results, experiments/EX1-12-06-26 (Comunica logs of 12 June 2026)",
+      "retrieved": "2026-11-20"
+    }
+  ]
+}

@@ -9,7 +9,8 @@ import { normalizeRestriction } from './profiles.mjs';
  * - rate and quota: a request is a violation if the policy's windows are full (only allowed requests are counted,
  *   as an endpoint would);
  * - concurrency: a violation if more requests to the host are in flight;
- * - response time: a violation if the upstream took longer than the policy allows (checked after the response).
+ * - response time: a violation if the upstream took longer than the policy allows (checked after the response);
+ * - request methods: a violation if the request sends its query in a way that the policy does not allow.
  * State is kept per host and cleared at the start of every run.
  */
 export class PolicyMonitor {
@@ -32,10 +33,12 @@ export class PolicyMonitor {
       const rates = hard.filter(restriction => [ 'RateRestriction', 'QuotaRestriction' ].includes(restriction.type));
       const concurrency = hard.filter(restriction => restriction.type === 'ConcurrentRequestsRestriction');
       const responseTime = hard.filter(restriction => restriction.type === 'ResponseTimeRestriction');
+      const requestMethods = hard.filter(restriction => restriction.type === 'RequestMethodRestriction');
       state = {
         windows: SlidingWindows.fromRestrictions(rates),
         concurrency: concurrency.length > 0 ? Math.min(...concurrency.map(restriction => restriction.maxValue)) : undefined,
         timeoutMs: responseTime.length > 0 ? Math.min(...responseTime.map(restriction => restriction.maxValue)) * 1_000 : undefined,
+        requestMethods,
         active: 0,
       };
       this.hosts.set(upstream.host, state);
@@ -46,10 +49,11 @@ export class PolicyMonitor {
   /**
    * Check a request when it arrives.
    * @param {object} upstream
+   * @param {string} [requestMethod] The way in which the request sends its query (requestMethodOf in vord-proxy.mjs).
    * @returns {{ violations: string[], done: (upstreamMs?: number) => string[] }}
    *   The violations on arrival; call done when the request ends, which returns the violations after the response.
    */
-  arrive(upstream) {
+  arrive(upstream, requestMethod) {
     if (!upstream.policy) {
       return { violations: [], done: () => [] };
     }
@@ -65,6 +69,9 @@ export class PolicyMonitor {
     }
     if (state.concurrency !== undefined && state.active >= state.concurrency) {
       violations.push('concurrency');
+    }
+    if (state.requestMethods.some(restriction => !restriction.allowedRequestMethods.includes(requestMethod))) {
+      violations.push('requestMethod');
     }
     state.active++;
     let ended = false;

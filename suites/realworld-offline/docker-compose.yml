@@ -1,0 +1,17 @@
+# The three local stores of the offline check of the realworld suite (suites/realworld-offline/setup.sh loads them).
+# They use the host network and listen on 127.0.0.1 only, so that the proteins store can run the SERVICE clauses
+# of endpoint-side federation against the other two, as a real target endpoint does.
+name: vord-realworld-offline
+services:
+  proteins:
+    image: ghcr.io/oxigraph/oxigraph:0.5.13
+    network_mode: host
+    command: [ "serve", "--location", "/data", "--bind", "127.0.0.1:7911" ]
+  reactions:
+    image: ghcr.io/oxigraph/oxigraph:0.5.13
+    network_mode: host
+    command: [ "serve", "--location", "/data", "--bind", "127.0.0.1:7912" ]
+  names:
+    image: ghcr.io/oxigraph/oxigraph:0.5.13
+    network_mode: host
+    command: [ "serve", "--location", "/data", "--bind", "127.0.0.1:7913" ]

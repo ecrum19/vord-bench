@@ -1,0 +1,28 @@
+{
+  "member": "string",
+  "endpoint": "https://sparql.string-db.org/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "Answered 403 (an HTML page) to OrthoDB's server-side SERVICE call (catalogue query 20).",
+    "STRING's API help asks clients to wait one second between calls, not to run in parallel, and to identify themselves with a caller_identity parameter; it covers the REST API and does not mention SPARQL, so nothing is described. The RDF help calls the SPARQL endpoint 'not a stable release'.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): a GET of the endpoint without a query answers 200 with an HTML page (17 KB, with a Cloudflare token that differs per response)."
+  ],
+  "sources": [
+    {
+      "source": "FederatedSparqlSurveyExperiments, sib-swiss-federated-queries.updated-2026-11.md (commit b6a402b)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "API - STRING Help",
+      "retrieved": "2026-11-27",
+      "url": "https://string-db.org/help/api/"
+    },
+    {
+      "source": "SPARQL / RDF - STRING Help",
+      "retrieved": "2026-11-27",
+      "url": "https://string-db.org/help/rdf/"
+    }
+  ]
+}

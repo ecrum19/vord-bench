@@ -5,7 +5,12 @@
  *
  * Usage: node harness/run.mjs [--suite watdiv] [--preset full] [--name <name>] [--dry-run] [--resume]
  *   [--profiles P1-rate,...] [--scenarios single,federated] [--engines A-naive,...] [--descriptions advertised,provided]
- *   [--templates L1,...] [--instances n] [--replications n] [--timeout ms]
+ *   [--templates L1,...] [--instances n] [--replications n] [--timeout ms] [--heap 11g] [--skip-memory-check]
+ * Catalogue suites (realworld) run as campaigns (lib/campaign.mjs), and also take
+ *   [--setups endpoint-side,client-service,client-no-service] [--sets core,empty,rescue] [--queries 51,...] [--seed n]
+ *
+ * The engine's heap is 11 GB unless --heap, VORD_BENCH_HEAP_MB or the preset's maxMemoryMb says otherwise
+ * (lib/environment.mjs). The machine's hardware and software are recorded in results/<name>/environment.jsonl.
  */
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,9 +19,43 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DEFAULT_RUN_HEADER, DESCRIPTION_MODES } from '../proxy/lib/config.mjs';
 import { endpointList, resolveProfiles } from '../proxy/lib/archetypes.mjs';
-import { loadProfiles, restrictionsFor } from '../proxy/lib/profiles.mjs';
+import { describedRestrictions, loadProfiles } from '../proxy/lib/profiles.mjs';
 import { ROOT, fromRoot, loadEngineManifest, parseList, readJson } from './lib/config.mjs';
+import { DEFAULT_HEAP_MB, availableMemoryMb, checkMemory, collectEnvironment, parseHeapMb } from './lib/environment.mjs';
 import { groundTruthPath, loadSuite, membersOf, readQueries, scenariosOf } from './lib/suites.mjs';
+
+/** What Node prints when an engine runs out of heap. */
+const OUT_OF_MEMORY = /heap out of memory|Reached heap limit/u;
+
+/**
+ * Record a snapshot of the machine in the results directory.
+ * @param {string} outDir
+ * @param {string} event start, resume, stop or end.
+ * @param {object} config A loaded suite.
+ */
+export function recordEnvironment(outDir, event, config) {
+  const snapshot = collectEnvironment({
+    event,
+    heapMb: config.maxMemoryMb,
+    checkouts: { 'vord-bench': ROOT, comunica: config.comunicaDir },
+    dir: outDir,
+  });
+  appendFileSync(join(outDir, 'environment.jsonl'), `${JSON.stringify(snapshot)}\n`);
+  return snapshot;
+}
+
+/**
+ * A one-line summary of a snapshot.
+ * @param {object} snapshot From collectEnvironment.
+ */
+export function describeEnvironment(snapshot) {
+  const gb = value => (value / 1_024).toFixed(1);
+  return `${snapshot.host.hostname}: ${snapshot.cpu.cores} cores (${snapshot.cpu.model}), ` +
+    `${gb(snapshot.memory.totalMb)} GB RAM (${gb(snapshot.memory.availableMb)} GB available` +
+    `${snapshot.memory.swapTotalMb === 0 ? ', no swap' : ''}), ` +
+    `${snapshot.disk ? `${snapshot.disk.freeGb} GB disk free, ` : ''}Node ${snapshot.node.version}, ` +
+    `engine heap ${snapshot.engineHeap?.maxOldSpaceSizeMb} MB`;
+}
 
 /**
  * The ID of a run. Runs in the advertised mode keep the IDs of earlier benchmarks.
@@ -91,7 +130,7 @@ export function providedRestrictions(config, scenario, profile, description) {
   }
   return Object.fromEntries(membersOf(config, scenario).map(member => [
     endpointUrl(config, member, profile.id, description),
-    profile.advertise !== false && restrictionsFor(profile, member).length > 0 ?
+    describedRestrictions(profile, member, config.proxyConfig?.members[member]).length > 0 ?
       `${config.proxy.adminUrl}/vord/${profile.id}/${member}.ttl` :
       [],
   ]));
@@ -184,6 +223,8 @@ async function dryRun(config, plan, selected, timeoutMs) {
     checks.push([ !health.safety?.tripped, health.safety?.tripped ? 'the safety layer is tripped (GET /safety)' : 'safety layer not tripped' ]);
   }
   checks.push([ existsSync(join(config.comunicaDir, 'node_modules')), `Comunica fork at ${config.comunicaDir}` ]);
+  const memory = checkMemory(config.maxMemoryMb, availableMemoryMb());
+  checks.push([ memory.ok, memory.message ]);
   out(checks.map(([ ok, message ]) => `  ${ok ? 'ok  ' : 'FAIL'} ${message}`));
   return checks.every(([ ok ]) => ok);
 }
@@ -222,7 +263,7 @@ async function execute(config, manifest, profiles, run, { outDir, timeoutMs, tra
   }
 
   const child = spawn(process.execPath, [
-    `--max-old-space-size=${config.maxMemoryMb ?? 4096}`,
+    `--max-old-space-size=${config.maxMemoryMb ?? DEFAULT_HEAP_MB}`,
     join(ROOT, 'harness/run-query.mjs'),
     jobPath,
   ], {
@@ -231,8 +272,10 @@ async function execute(config, manifest, profiles, run, { outDir, timeoutMs, tra
     stdio: [ 'ignore', 'ignore', 'pipe' ],
   });
   let stderr = '';
+  let outOfMemory = false;
   child.stderr.on('data', chunk => {
     stderr = (stderr + chunk).slice(-4_000);
+    outOfMemory ||= OUT_OF_MEMORY.test(stderr);
   });
   // The child enforces the query timeout itself; this only catches hanging processes.
   const killTimer = setTimeout(() => child.kill('SIGKILL'), timeoutMs + 60_000);
@@ -245,7 +288,11 @@ async function execute(config, manifest, profiles, run, { outDir, timeoutMs, tra
     rmSync(jobPath);
     return result;
   }
-  return { status: exitCode === null ? 'killed' : 'crashed', error: stderr.trim() || `exit code ${exitCode}` };
+  return {
+    status: exitCode === null ? 'killed' : 'crashed',
+    error: stderr.trim() || `exit code ${exitCode}`,
+    ...outOfMemory ? { outOfMemory: true, heapMb: config.maxMemoryMb } : {},
+  };
 }
 
 async function adminRequest(config, method, path) {
@@ -261,8 +308,12 @@ function describe(result) {
     .filter(([ status ]) => status !== '200')
     .map(([ status, count ]) => `${count}x${status}`)
     .join(' ');
+  if (result.outOfMemory) {
+    return `${result.status}: out of memory with a heap of ${result.heapMb} MB (--heap sets it)`;
+  }
   return `${result.status} ${result.matched ?? '?'}/${result.expected ?? '?'} results, ` +
     `${((result.timeMs ?? 0) / 1_000).toFixed(1)} s, ${result.requests?.total ?? '?'} requests${statuses ? ` (${statuses})` : ''}` +
+    `${result.peakHeapMb === undefined ? '' : `, heap ${result.peakHeapMb} MB`}` +
     `${result.status !== 'ok' && result.error ? ` - ${result.error.split('\n')[0].slice(0, 160)}` : ''}`;
 }
 
@@ -283,9 +334,30 @@ async function main() {
       replications: { type: 'string' },
       timeout: { type: 'string' },
       trace: { type: 'boolean' },
+      heap: { type: 'string' },
+      'skip-memory-check': { type: 'boolean', default: false },
+      // Catalogue suites (realworld): the query set-ups (another name for scenarios), query sets, queries and seed.
+      setups: { type: 'string' },
+      sets: { type: 'string' },
+      queries: { type: 'string' },
+      seed: { type: 'string' },
     },
   });
   const config = loadSuite(values.suite, values.preset);
+  if (values.heap) {
+    config.maxMemoryMb = parseHeapMb(values.heap);
+  }
+  if (config.campaign) {
+    // Catalogue suites run as campaigns of query blocks, each in its own directory (lib/campaign.mjs).
+    const { campaignDryRun, runCampaign } = await import('./lib/campaign.mjs');
+    if (values['dry-run']) {
+      process.exit(await campaignDryRun(values, config) ? 0 : 1);
+    }
+    process.exit(await runCampaign(values, config));
+  }
+  if (values.setups) {
+    values.scenarios ??= values.setups;
+  }
   const selected = selection(values, config);
   const plan = buildPlan(selected);
   const timeoutMs = values.timeout ? Number(values.timeout) : config.timeoutMs;
@@ -302,6 +374,10 @@ async function main() {
   }
   if (selected.descriptions.some(mode => !health.descriptionModes?.includes(mode))) {
     throw new Error('The proxy does not support the selected description modes; rebuild and restart it');
+  }
+  const memory = checkMemory(config.maxMemoryMb, availableMemoryMb());
+  if (!memory.ok && !values['skip-memory-check']) {
+    throw new Error(`The ${memory.message}. Pass --skip-memory-check to run anyway.`);
   }
   const profiles = new Map(selected.profiles.map(profile => [ profile.id, profile ]));
   const name = values.name ?? new Date().toISOString().replaceAll(':', '-').slice(0, 19);
@@ -332,6 +408,8 @@ async function main() {
     timeoutMs,
     comunica: { branch: manifest.comunicaBranch, commit: manifest.comunicaCommit },
   }, null, 2)}\n`);
+  const machine = recordEnvironment(outDir, done.size > 0 ? 'resume' : 'start', config);
+  process.stdout.write(`Machine: ${describeEnvironment(machine)}\n`);
   const trace = values.trace ?? config.trace ?? false;
 
   if (config.warmup && done.size === 0) {
@@ -373,6 +451,7 @@ async function main() {
     // The safety layer pauses the campaign: a breaker opened or the kill switch is on.
     const safety = await adminRequest(config, 'GET', '/safety');
     if (safety.tripped) {
+      recordEnvironment(outDir, 'stop', config);
       process.stderr.write(`The safety layer of the proxy is tripped; the campaign stops here:\n${JSON.stringify(safety, null, 2)}\n` +
         'Check the upstreams, close the breaker (POST /safety/close) or resume (POST /safety/resume), and continue with --resume.\n');
       process.exit(2);
@@ -381,6 +460,7 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, config.pauseMs));
     }
   }
+  recordEnvironment(outDir, 'end', config);
   process.stdout.write(`Done: ${runsPath}\nSummarize with: node harness/analyze.mjs results/${name}\n`);
 }
 

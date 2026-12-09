@@ -1,0 +1,12 @@
+{
+  "member": "allie",
+  "endpoint": "https://data.allie.dbcls.jp/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [],
+  "observations": [
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description (16 KB) answered 200.",
+    "No published usage policy found (data.allie.dbcls.jp portal, allie.dbcls.jp help, APIs and terms)."
+  ],
+  "sources": []
+}

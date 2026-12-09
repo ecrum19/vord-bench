@@ -1,0 +1,6 @@
+@prefix rh: <http://example.org/rh#> .
+@prefix ex: <http://example.org/> .
+
+rh:R1 rh:equation "A = B" ; rh:chebi ex:C1 .
+rh:R2 rh:equation "C = D" ; rh:chebi ex:C2 .
+rh:R3 rh:equation "E = F" ; rh:chebi ex:C3 .

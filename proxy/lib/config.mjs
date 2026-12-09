@@ -1,7 +1,42 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { durationToMs } from './duration.mjs';
 import { validateRestriction } from './profiles.mjs';
 
+/**
+ * Read a proxy configuration file. An upstream may give its published policy in a separate file (policyFile,
+ * relative to the configuration file), which is read here. Such a file holds the policy's restrictions, with their
+ * evidence, and notes that are not restrictions (observations).
+ * @param {string} path
+ * @returns {object} The raw configuration, with policy files inlined.
+ */
+export function loadProxyConfig(path) {
+  const raw = JSON.parse(readFileSync(path, 'utf8'));
+  for (const [ name, upstream ] of Object.entries(raw.upstreams ?? {})) {
+    if (upstream.policyFile) {
+      const file = resolve(dirname(path), upstream.policyFile);
+      const policy = JSON.parse(readFileSync(file, 'utf8'));
+      if (!Array.isArray(policy.restrictions)) {
+        throw new Error(`Proxy configuration: the policy file of upstream ${name} (${file}) needs a list of restrictions`);
+      }
+      raw.upstreams[name] = { ...upstream, policy: { ...policy, file: upstream.policyFile }};
+    }
+  }
+  return raw;
+}
+
 export const DESCRIPTION_MODES = [ 'advertised', 'provided', 'none' ];
+
+/**
+ * The path of a member's URL under a profile and description mode, such as /real/sparql, /real/provided/sparql or,
+ * for a pass-through member, /real/api/metrin-kg (its endpoint's path).
+ * @param {{ upstream: { memberPath?: string } }} member A member of a normalized configuration.
+ * @param {string} profileId
+ * @param {string} [mode]
+ */
+export function memberPath(member, profileId, mode = 'advertised') {
+  return `/${profileId}${mode === 'advertised' ? '' : `/${mode}`}${member.upstream.memberPath ?? '/sparql'}`;
+}
 export const DEFAULT_RUN_HEADER = 'x-vord-bench-run';
 const BREAKER_STATUSES = [ 403, 429, '5xx' ];
 
@@ -50,6 +85,9 @@ export function normalizeConfig(raw) {
         fail(`endpoint ${name} refers to an unknown upstream ${entry.upstream}`);
       }
     }
+    if (upstream.passThrough && entry.defaultGraph) {
+      fail(`endpoint ${name}: a pass-through upstream cannot add a default graph`);
+    }
     members[name] = {
       name,
       port: entry.port,
@@ -58,6 +96,9 @@ export function normalizeConfig(raw) {
       aliases: entry.aliases ?? [],
       group: entry.group,
     };
+  }
+  if (raw.recording?.mode && raw.recording.mode !== 'off' && [ ...upstreams.values() ].some(upstream => upstream.passThrough)) {
+    fail('pass-through upstreams are live only: they cannot be recorded or replayed');
   }
   // Safety limits are kept per host: upstreams on the same host must agree on them.
   const safetyByHost = new Map();
@@ -101,12 +142,39 @@ function normalizeUpstream(name, entry, fail) {
     !/\{m?s\}/u.test(entry.timeoutParameter.value ?? ''))) {
     fail(`upstream ${name}: timeoutParameter needs a name and a value with {ms} or {s}`);
   }
-  const serviceDescription = entry.serviceDescription ?? 'generated';
+  // Pass-through upstreams forward the client's requests and the upstream's responses unchanged (method, headers,
+  // body), as a client would send and see them without the proxy; their service description is the upstream's own.
+  const passThrough = Boolean(entry.passThrough);
+  const serviceDescription = entry.serviceDescription ?? (passThrough ? 'passthrough' : 'generated');
   if (![ 'generated', 'passthrough' ].includes(serviceDescription)) {
     fail(`upstream ${name}: serviceDescription must be generated or passthrough`);
   }
+  if (passThrough && serviceDescription !== 'passthrough') {
+    fail(`upstream ${name}: a pass-through upstream passes its service description through`);
+  }
+  let methodFallback;
+  if (entry.methodFallback) {
+    // An upstream that refuses POST requests: a POST refused with this status is sent again once as a GET.
+    methodFallback = { status: entry.methodFallback.status ?? 403, from: 'POST', to: 'GET' };
+    if (!passThrough || !Number.isInteger(methodFallback.status)) {
+      fail(`upstream ${name}: methodFallback needs a pass-through upstream and a status code`);
+    }
+  }
+  // Other URLs that the upstream's service description gives for the endpoint (such as the Wikidata Query Service's
+  // Blazegraph path): mapped to the member's URL as the upstream's own URL is.
+  const endpointAliases = entry.endpointAliases ?? [];
+  if (!Array.isArray(endpointAliases) || endpointAliases.some(alias => !URL.canParse(alias)) || (endpointAliases.length > 0 && !passThrough)) {
+    fail(`upstream ${name}: endpointAliases needs a pass-through upstream and a list of URLs`);
+  }
+  // The path of the member's URL after its profile (and mode). A pass-through member keeps its endpoint's path: Comunica
+  // recognises a SPARQL endpoint without a usable service description only by a path that ends in /sparql, so a
+  // member's URL must end as its endpoint's does for Comunica to behave as it does in the wild.
+  const memberPath = entry.memberPath ?? (passThrough ? url.pathname : '/sparql');
+  if (typeof memberPath !== 'string' || !memberPath.startsWith('/')) {
+    fail(`upstream ${name}: memberPath must start with /`);
+  }
   const policy = entry.policy ? normalizePolicy(name, entry.policy, fail) : undefined;
-  const safety = entry.safety ? normalizeSafety(name, entry.safety, headers, fail) : undefined;
+  const safety = entry.safety ? normalizeSafety(name, entry.safety, headers, fail, passThrough) : undefined;
   return {
     name,
     url: url.href,
@@ -116,6 +184,10 @@ function normalizeUpstream(name, entry, fail) {
     accept: entry.accept ?? {},
     timeoutParameter: entry.timeoutParameter,
     serviceDescription,
+    passThrough,
+    methodFallback,
+    endpointAliases,
+    memberPath,
     policy,
     safety,
   };
@@ -128,10 +200,17 @@ function normalizePolicy(name, policy, fail) {
   for (const restriction of policy.restrictions) {
     validateRestriction(restriction, `upstream ${name} policy`);
   }
-  return { source: policy.source, retrieved: policy.retrieved, restrictions: policy.restrictions };
+  return {
+    source: policy.source,
+    retrieved: policy.retrieved,
+    file: policy.file,
+    status: policy.status,
+    restrictions: policy.restrictions,
+    observations: policy.observations ?? [],
+  };
 }
 
-function normalizeSafety(name, safety, headers, fail) {
+function normalizeSafety(name, safety, headers, fail, passThrough = false) {
   const positive = (value, field) => {
     if (value !== undefined && !(Number.isFinite(value) && value > 0)) {
       fail(`upstream ${name}: safety.${field} must be a positive number`);
@@ -159,14 +238,20 @@ function normalizeSafety(name, safety, headers, fail) {
       fail(`upstream ${name}: invalid safety.breaker.windowDuration`);
     }
   }
-  const requireUserAgent = safety.requireUserAgent ?? true;
+  // A pass-through upstream forwards the client's own User-Agent, which the harness sets for every engine.
+  const requireUserAgent = safety.requireUserAgent ?? !passThrough;
   if (requireUserAgent && !headers['user-agent']) {
     fail(`upstream ${name}: safety limits require a user-agent header that identifies the benchmark`);
+  }
+  const budgetWindowMs = durationToMs(safety.budgetWindowDuration);
+  if (safety.budgetWindowDuration !== undefined && budgetWindowMs === undefined) {
+    fail(`upstream ${name}: invalid safety.budgetWindowDuration`);
   }
   return {
     rate,
     concurrency: positive(safety.concurrency, 'concurrency'),
     budget: positive(safety.budget, 'budget'),
+    budgetWindowMs,
     maxWaitMs: positive(safety.maxWaitMs ?? 60_000, 'maxWaitMs'),
     breaker,
     requireUserAgent,

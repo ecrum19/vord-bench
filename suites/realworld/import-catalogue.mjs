@@ -1,0 +1,207 @@
+#!/usr/bin/env node
+/**
+ * Import the SIB federated query catalogue into the lock file of the realworld suite (PLAN-REALWORLD.md, step 1).
+ *
+ * Usage, from a git checkout of the survey repository at a commit or tag (decision 1: its version tag, once merged):
+ *   COMUNICA_DIR=../comunica-vord-ed710f35f1 node suites/realworld/import-catalogue.mjs \
+ *     --repo ../FederatedSparqlSurveyExperiments --ref <tag-or-commit>
+ * or from two files (for the offline fixture):
+ *   node suites/realworld/import-catalogue.mjs --catalogue <catalogue.json> --expected <expected-results.json> \
+ *     --endpoints <endpoints.json> --out <catalogue.lock.json>
+ *
+ * The lock holds where the catalogue came from (repository, ref, commit, SHA-256 of the files) and, per query: its key,
+ * set (core, empty or rescue), target, members, expected result, how LIMIT affects its answers, and its three
+ * set-ups, with checks that the client-side set-ups parse and keep every triple pattern of the original.
+ * It needs sparqljs, which it takes from the Comunica checkout (COMUNICA_DIR, or --comunica).
+ */
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { SETUPS, TRANSFORM_VERSION, buildSetups } from '../../harness/lib/catalogue.mjs';
+import { loadProxyConfig, memberForUrl, normalizeConfig } from '../../proxy/lib/config.mjs';
+
+const ROOT = resolve(fileURLToPath(import.meta.url), '../../..');
+const CATALOGUE_FILE = 'sib-swiss-federated-queries.updated-2026-11.json';
+const EXPECTED_FILE = 'sib-swiss-federated-queries.updated-2026-11.expected-results.json';
+
+const sha256 = text => createHash('sha256').update(text).digest('hex');
+
+/**
+ * The short id of a catalogue key, as the survey repository names its query files: the part after the last slash.
+ * @param {string} key
+ */
+export function queryId(key) {
+  return key.slice(key.lastIndexOf('/') + 1);
+}
+
+/**
+ * A file-system safe version of an id.
+ * @param {string} id
+ */
+export function querySlug(id) {
+  return id.replaceAll(/[^\w-]/gu, '-');
+}
+
+/**
+ * The set of a query (PLAN-REALWORLD.md, section 2.1).
+ * @param {object} entry The catalogue entry.
+ * @param {object | undefined} expected Its expected result.
+ */
+export function querySet(entry, expected) {
+  if (expected?.outcome === 'empty') {
+    return 'empty';
+  }
+  if (expected?.outcome === 'ok' && entry.status === 'working') {
+    return 'core';
+  }
+  return 'rescue';
+}
+
+/**
+ * Build the lock from the catalogue and its expected results.
+ * @param {object} options
+ * @param {string} options.catalogueText
+ * @param {string} options.expectedText
+ * @param {object} options.endpoints A normalized proxy configuration.
+ * @param {object} options.sparqljs
+ * @param {object} options.source Where the files came from.
+ */
+export function buildLock({ catalogueText, expectedText, endpoints, sparqljs, source }) {
+  const catalogue = JSON.parse(catalogueText);
+  const expected = JSON.parse(expectedText);
+  const memberOf = url => memberForUrl(endpoints, url)?.name;
+  const queries = [];
+  const errors = [];
+  for (const [ key, entry ] of Object.entries(catalogue.data)) {
+    const id = queryId(key);
+    const target = memberOf(entry.target);
+    const expectation = expected.data?.[key]?.expected;
+    try {
+      if (!target) {
+        throw new Error(`the target ${entry.target} is not a member of the endpoints file`);
+      }
+      const built = buildSetups({ query: entry.query, target, memberOf, sparqljs });
+      queries.push({
+        key,
+        id,
+        slug: querySlug(id),
+        set: querySet(entry, expectation),
+        description: entry.description,
+        status: entry.status,
+        target,
+        targetUrl: entry.target,
+        members: built.members,
+        serviceUrls: built.serviceUrls,
+        expected: expectation ?? null,
+        limit: built.limit,
+        setups: built.setups,
+        checks: built.checks,
+      });
+    } catch (error) {
+      errors.push({ key, id, error: error.message });
+    }
+  }
+  const slugs = queries.map(query => query.slug);
+  const duplicates = slugs.filter((slug, index) => slugs.indexOf(slug) !== index);
+  if (duplicates.length > 0) {
+    throw new Error(`Duplicate query slugs: ${duplicates.join(', ')}`);
+  }
+  const counts = Object.fromEntries([ 'core', 'empty', 'rescue' ].map(set => [ set, queries.filter(query => query.set === set).length ]));
+  const failedChecks = queries.filter(query => SETUPS.slice(1).some(setup => !query.checks[setup]?.preserved ||
+    query.checks[setup]?.allServicesAreMembers === false)).map(query => query.id);
+  return {
+    description: 'The SIB federated query catalogue, imported for the realworld suite of vord-bench. Generated by suites/realworld/import-catalogue.mjs; do not edit.',
+    source,
+    importedAt: new Date().toISOString(),
+    transformVersion: TRANSFORM_VERSION,
+    setups: SETUPS,
+    counts: { queries: queries.length, ...counts },
+    failedChecks,
+    errors,
+    queries,
+  };
+}
+
+function gitShow(repo, ref, file) {
+  return execFileSync('git', [ '-C', repo, 'show', `${ref}:${file}` ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      repo: { type: 'string' },
+      ref: { type: 'string' },
+      catalogue: { type: 'string' },
+      expected: { type: 'string' },
+      endpoints: { type: 'string', default: 'suites/realworld/endpoints.json' },
+      out: { type: 'string', default: 'suites/realworld/catalogue.lock.json' },
+      comunica: { type: 'string' },
+    },
+  });
+  let catalogueText;
+  let expectedText;
+  let source;
+  if (values.repo) {
+    if (!values.ref) {
+      throw new Error('--repo needs --ref: the tag or commit of the catalogue');
+    }
+    const repo = resolve(values.repo);
+    const commit = execFileSync('git', [ '-C', repo, 'rev-parse', `${values.ref}^{commit}` ], { encoding: 'utf8' }).trim();
+    catalogueText = gitShow(repo, commit, CATALOGUE_FILE);
+    expectedText = gitShow(repo, commit, EXPECTED_FILE);
+    let remote;
+    try {
+      remote = execFileSync('git', [ '-C', repo, 'remote', 'get-url', 'origin' ], { encoding: 'utf8' }).trim();
+    } catch {
+      remote = undefined;
+    }
+    source = {
+      repository: remote,
+      ref: values.ref,
+      commit,
+      files: {
+        catalogue: { path: CATALOGUE_FILE, sha256: sha256(catalogueText) },
+        expected: { path: EXPECTED_FILE, sha256: sha256(expectedText) },
+      },
+    };
+  } else if (values.catalogue && values.expected) {
+    catalogueText = readFileSync(values.catalogue, 'utf8');
+    expectedText = readFileSync(values.expected, 'utf8');
+    source = {
+      files: {
+        catalogue: { path: relative(ROOT, resolve(values.catalogue)), sha256: sha256(catalogueText) },
+        expected: { path: relative(ROOT, resolve(values.expected)), sha256: sha256(expectedText) },
+      },
+    };
+  } else {
+    throw new Error('Give --repo and --ref, or --catalogue and --expected');
+  }
+  const comunicaDir = resolve(ROOT, values.comunica ?? process.env.COMUNICA_DIR ??
+    JSON.parse(readFileSync(join(ROOT, 'suites/realworld/suite.json'), 'utf8')).comunicaDir);
+  const sparqljs = createRequire(join(comunicaDir, 'package.json'))('sparqljs');
+  const endpointsPath = resolve(ROOT, values.endpoints);
+  const endpoints = normalizeConfig(loadProxyConfig(endpointsPath));
+  const lock = buildLock({ catalogueText, expectedText, endpoints, sparqljs, source });
+  lock.endpointsFile = relative(ROOT, endpointsPath);
+  const out = resolve(ROOT, values.out);
+  writeFileSync(out, `${JSON.stringify(lock, null, 2)}\n`);
+  process.stdout.write(`${basename(out)}: ${lock.counts.queries} queries (${lock.counts.core} core, ${lock.counts.empty} empty, ` +
+    `${lock.counts.rescue} rescue); ${lock.errors.length} not imported; ${lock.failedChecks.length} with failed checks\n`);
+  for (const error of lock.errors) {
+    process.stdout.write(`  not imported: ${error.id}: ${error.error}\n`);
+  }
+  if (lock.errors.length > 0 || lock.failedChecks.length > 0) {
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    process.stderr.write(`${error.stack}\n`);
+    process.exit(1);
+  });
+}

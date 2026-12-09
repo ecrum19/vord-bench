@@ -1,0 +1,60 @@
+{
+  "member": "uniprot",
+  "endpoint": "https://sparql.uniprot.org/sparql/",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "rate",
+      "type": "RateRestriction",
+      "metric": "requestsPerWindow",
+      "maxValue": 30,
+      "windowDuration": "PT1S",
+      "unit": "COUNT",
+      "scope": "PerClientIP",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 429,
+      "retryAfterHint": "PT10S",
+      "httpSignalHeader": "retry-after",
+      "evidence": "measured"
+    },
+    {
+      "id": "timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 2700,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "Runs QLever (catalogue failure note of query 90).",
+    "Answered 403 to GET ASK requests and to requests to the bare endpoint URL in the June 2026 survey runs. Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): no longer: the service description (1.17 MB) answered 200 to the benchmark's User-Agent and to Comunica's own, and a POST query answered 200.",
+    "UniProt's SPARQL help asks clients to consider putting a contact email address in the User-Agent; a recommendation, so it is not described as a restriction (the benchmark's User-Agent has one)."
+  ],
+  "sources": [
+    {
+      "source": "Did LLMs kill SPARQL federation? (measurement of sparql.uniprot.org)",
+      "retrieved": "2026-11-20",
+      "url": "https://rubensworks.github.io/article-did-llms-kill-sparql-federation"
+    },
+    {
+      "source": "fed-survey-results, experiments/EX1-12-06-26 (Comunica logs of 12 June 2026)",
+      "retrieved": "2026-11-20"
+    },
+    {
+      "source": "UniProt SPARQL endpoint, front page (About): 'The query timeout is 45 minutes'",
+      "retrieved": "2026-11-27",
+      "url": "https://sparql.uniprot.org/"
+    },
+    {
+      "source": "SPARQL for UniProt (help)",
+      "retrieved": "2026-11-27",
+      "url": "https://www.uniprot.org/help/sparql"
+    }
+  ]
+}

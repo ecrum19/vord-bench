@@ -6,7 +6,8 @@ import { ConcurrencyGate, SlidingWindows } from './limiter.mjs';
  * Its limits are configured per upstream and kept per host, so members that share a host share them:
  * - rate: requests per window; requests over the rate wait (at most maxWaitMs, otherwise they are refused);
  * - concurrency: requests over the limit wait for a slot;
- * - budget: the total number of upstream requests while the proxy runs; requests beyond it are refused;
+ * - budget: the total number of upstream requests while the proxy runs, or per budgetWindowMs (such as a day);
+ *   requests beyond it are refused until the window ends;
  * - breaker: after `threshold` responses with a listed status (or network errors) within a window, all requests to
  *   the host are refused until the breaker is closed on the admin port;
  * - the kill switch refuses all upstream requests and aborts the ones in flight, until resumed.
@@ -28,6 +29,7 @@ export class SafetyLayer {
           windows: safety?.rate ? new SlidingWindows([{ limit: safety.rate.maxValue, durationMs: safety.rate.windowMs }]) : undefined,
           gate: safety?.concurrency ? new ConcurrencyGate(safety.concurrency) : undefined,
           used: 0,
+          budgetSince: clock(),
           refused: {},
           errors: [],
           open: undefined,
@@ -52,17 +54,7 @@ export class SafetyLayer {
       state.refused[reason] = (state.refused[reason] ?? 0) + 1;
       return { ok: false, reason, waitMs: this.clock() - start };
     };
-    const check = () => {
-      if (this.killed) {
-        return 'killed';
-      }
-      if (state.open) {
-        return 'breaker';
-      }
-      if (state.safety?.budget !== undefined && state.used >= state.safety.budget) {
-        return 'budget';
-      }
-    };
+    const check = () => this.#refusal(state);
     let reason = check();
     if (reason) {
       return refuse(reason);
@@ -102,6 +94,42 @@ export class SafetyLayer {
         }
       },
     };
+  }
+
+  /**
+   * Count one more upstream request under an admission, such as the GET of a method fallback. It keeps the admission's
+   * concurrency slot and does not wait for the rate, but counts against the rate window and the budget.
+   * @param {object} upstream
+   * @returns {string | undefined} Why it must not be sent (killed, breaker or budget), or undefined if it may be.
+   */
+  again(upstream) {
+    const state = this.hosts.get(upstream.host);
+    const reason = this.#refusal(state);
+    if (reason) {
+      state.refused[reason] = (state.refused[reason] ?? 0) + 1;
+      return reason;
+    }
+    state.windows?.record(this.clock());
+    state.used++;
+  }
+
+  /** Why a host's next request must be refused (killed, breaker or budget), starting a new budget window if one is due. */
+  #refusal(state) {
+    if (this.killed) {
+      return 'killed';
+    }
+    if (state.open) {
+      return 'breaker';
+    }
+    const windowMs = state.safety?.budgetWindowMs;
+    if (windowMs !== undefined && this.clock() - state.budgetSince >= windowMs) {
+      // A new budget window.
+      state.used = 0;
+      state.budgetSince = this.clock();
+    }
+    if (state.safety?.budget !== undefined && state.used >= state.safety.budget) {
+      return 'budget';
+    }
   }
 
   /**
@@ -166,6 +194,7 @@ export class SafetyLayer {
         limited: Boolean(state.safety),
         used: state.used,
         budget: state.safety?.budget,
+        budgetExhausted: state.safety?.budget !== undefined && state.used >= state.safety.budget,
         refused: state.refused,
         open: state.open,
       }])),

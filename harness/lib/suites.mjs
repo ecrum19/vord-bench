@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { loadProxyConfig, normalizeConfig } from '../../proxy/lib/config.mjs';
+import { SETUPS } from './catalogue.mjs';
 import { ROOT, fromRoot, readJson } from './config.mjs';
+import { DEFAULT_HEAP_MB, HEAP_ENV, resolveHeapMb } from './environment.mjs';
 import { loadQueries } from './queries.mjs';
 
 /**
@@ -9,8 +12,32 @@ import { loadQueries } from './queries.mjs';
 export const PLANNED_SUITES = {
   fedshop: 'phase 3 of PLAN-SUITES.md',
   largerdfbench: 'phase 5 of PLAN-SUITES.md',
-  realworld: 'phase 6 of PLAN-SUITES.md',
 };
+
+/**
+ * Select queries of a catalogue lock by set and by id (also accepted: slug or key).
+ * @param {object[]} queries
+ * @param {{ sets?: string[], queries?: string[] }} selection
+ */
+export function selectCatalogueQueries(queries, { sets, queries: ids } = {}) {
+  if (ids?.length > 0) {
+    const chosen = [];
+    for (const id of ids) {
+      const query = queries.find(candidate => [ candidate.id, candidate.slug, candidate.key ].includes(id));
+      if (!query) {
+        throw new Error(`Unknown query ${id}; for example: ${queries.slice(0, 5).map(candidate => candidate.id).join(', ')}`);
+      }
+      chosen.push(query);
+    }
+    return chosen.filter(query => !sets || sets.includes(query.set));
+  }
+  for (const set of sets ?? []) {
+    if (![ 'core', 'empty', 'rescue' ].includes(set)) {
+      throw new Error(`Unknown query set ${set}; use core, empty or rescue`);
+    }
+  }
+  return queries.filter(query => !sets || sets.includes(query.set));
+}
 
 /**
  * Settings of a preset, with their defaults.
@@ -23,7 +50,8 @@ const PRESET_DEFAULTS = {
   timeoutMs: 300_000,
   warmup: false,
   pauseMs: 200,
-  maxMemoryMb: 4096,
+  // The engine's heap; see lib/environment.mjs.
+  maxMemoryMb: DEFAULT_HEAP_MB,
   trace: false,
 };
 
@@ -32,7 +60,10 @@ const PRESET_DEFAULTS = {
  * Each takes the suite configuration and the selection, and returns { id, template, instance, query }[].
  */
 export const QUERY_READERS = {
-  watdiv(config, { templates, instances }) {
+  watdiv(config, { templates, instances, sets, queries }) {
+    if (sets?.length > 0 || queries?.length > 0) {
+      throw new Error('--sets and --queries are for catalogue suites; select WatDiv queries with --templates');
+    }
     const countsPath = join(fromRoot(config.groundTruth.dir), 'summary.json');
     return loadQueries(fromRoot(config.queries.dir), {
       templates,
@@ -41,6 +72,14 @@ export const QUERY_READERS = {
         JSON.parse(readFileSync(countsPath, 'utf8')) :
         undefined,
     });
+  },
+  // The imported catalogue of the realworld suite (suites/realworld/import-catalogue.mjs).
+  catalogue(config, selection) {
+    const path = fromRoot(config.queries.lockFile);
+    if (!existsSync(path)) {
+      throw new Error(`The catalogue lock ${config.queries.lockFile} is missing; import the catalogue first (suites/realworld/import-catalogue.mjs)`);
+    }
+    return selectCatalogueQueries(JSON.parse(readFileSync(path, 'utf8')).queries, selection);
   },
 };
 
@@ -54,6 +93,16 @@ export const SOURCE_STRATEGIES = {
     scenarios: config => Object.keys(config.sources.scenarios),
     members: (config, scenario) => config.sources.scenarios[scenario],
   },
+  // The query set-ups of a catalogue suite: the endpoints depend on the query (lib/campaign.mjs).
+  setups: {
+    scenarios: () => SETUPS,
+    members: (config, scenario, query) => {
+      if (!query) {
+        throw new Error('The endpoints of a set-up depend on the query');
+      }
+      return scenario === 'endpoint-side' ? [ query.target ] : query.members;
+    },
+  },
 };
 
 /**
@@ -63,6 +112,10 @@ export const GROUND_TRUTH_STRATEGIES = {
   // Computed by the harness on an unrestricted store (harness/ground-truth.mjs).
   compute: {
     path: (config, query) => join(fromRoot(config.groundTruth.dir), `${query.id}.json`),
+  },
+  // Captured by every campaign from the endpoint-side answer (lib/campaign.mjs), in its own directory.
+  reference: {
+    path: (config, query) => join(config.campaignDir ?? fromRoot('results'), 'references', `${query.slug}.json.gz`),
   },
 };
 
@@ -78,7 +131,8 @@ export function listSuites() {
 
 /**
  * Load a suite with one of its presets, into the configuration that the harness uses.
- * The COMUNICA_DIR environment variable overrides the configured Comunica checkout.
+ * The COMUNICA_DIR environment variable overrides the configured Comunica checkout, and VORD_BENCH_HEAP_MB
+ * the preset's engine heap (maxMemoryMb).
  * @param {string} name A suite in suites/.
  * @param {string} [presetName] A preset of the suite (its default if omitted).
  */
@@ -95,7 +149,8 @@ export function loadSuite(name = 'watdiv', presetName) {
   if (!suite.presets?.[preset]) {
     throw new Error(`Unknown preset ${preset} of suite ${name}; available: ${Object.keys(suite.presets ?? {}).join(', ')}`);
   }
-  const settings = { ...PRESET_DEFAULTS, ...suite.presets[preset] };
+  // A suite's presetDefaults hold the settings that its presets share.
+  const settings = { ...PRESET_DEFAULTS, ...suite.presetDefaults, ...suite.presets[preset] };
   for (const [ kind, registry, strategy ] of [
     [ 'query reader', QUERY_READERS, suite.queries.reader ],
     [ 'source strategy', SOURCE_STRATEGIES, suite.sources.strategy ],
@@ -123,15 +178,44 @@ export function loadSuite(name = 'watdiv', presetName) {
     timeoutMs: settings.timeoutMs,
     warmup: settings.warmup,
     pauseMs: settings.pauseMs,
-    maxMemoryMb: settings.maxMemoryMb,
+    maxMemoryMb: resolveHeapMb({ env: process.env[HEAP_ENV], preset: settings.maxMemoryMb }),
     trace: settings.trace,
   };
+  if (suite.campaign) {
+    // A catalogue suite run as campaigns of query blocks (lib/campaign.mjs).
+    Object.assign(config, {
+      campaign: true,
+      comunicaCommit: suite.comunicaCommit,
+      baselineEngine: suite.baselineEngine,
+      contact: suite.contact,
+      engineContext: suite.engineContext ?? {},
+      setups: settings.setups ?? SETUPS,
+      sets: settings.sets,
+      queryIds: settings.queries,
+      referencesOnly: Boolean(settings.referencesOnly),
+      timeouts: settings.timeouts ?? {},
+      slowQuery: settings.slowQuery,
+      maxRequests: settings.maxRequests ?? {},
+      stallMs: settings.stallMs,
+      cooldowns: settings.cooldowns ?? { defaultMs: 0, hosts: {}},
+      referenceTimeoutMs: settings.referenceTimeoutMs,
+      seed: settings.seed ?? 1,
+      saveAnswers: settings.saveAnswers !== false,
+    });
+    for (const setup of config.setups) {
+      if (!SETUPS.includes(setup)) {
+        throw new Error(`Preset ${preset} of suite ${name}: unknown set-up ${setup}; use ${SETUPS.join(', ')}`);
+      }
+    }
+  }
   for (const profile of config.profiles) {
     if (!suite.profiles.includes(profile)) {
       throw new Error(`Preset ${preset} of suite ${name} uses profile ${profile}, which is not in the suite's profile set`);
     }
   }
   config.endpoints = readJson(config.proxy.endpointsFile).endpoints;
+  // The normalized proxy configuration, with the upstreams' policies (for the descriptions of the provided mode).
+  config.proxyConfig = normalizeConfig(loadProxyConfig(fromRoot(config.proxy.endpointsFile)));
   return config;
 }
 
@@ -157,8 +241,8 @@ export function scenariosOf(config) {
  * @param {object} config A loaded suite.
  * @param {string} scenario
  */
-export function membersOf(config, scenario) {
-  return SOURCE_STRATEGIES[config.sources.strategy].members(config, scenario);
+export function membersOf(config, scenario, query) {
+  return SOURCE_STRATEGIES[config.sources.strategy].members(config, scenario, query);
 }
 
 /**

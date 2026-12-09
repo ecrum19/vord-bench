@@ -1,0 +1,62 @@
+{
+  "member": "wikidata",
+  "endpoint": "https://query.wikidata.org/sparql",
+  "status": "phase 0 done (2026-11-27): published policies searched; restrictions only for documented, measured or observed limits with numbers that cover the SPARQL endpoint",
+  "evidence": "Each restriction has its evidence: documented (a published policy), measured, or observed. Endpoints without known restrictions describe none (decision 5 of PLAN-REALWORLD.md).",
+  "restrictions": [
+    {
+      "id": "identification",
+      "type": "IdentificationRestriction",
+      "identificationHeader": "user-agent",
+      "identificationFormat": "ProductWithContact",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 403,
+      "evidence": "documented"
+    },
+    {
+      "id": "concurrency",
+      "type": "ConcurrentRequestsRestriction",
+      "metric": "concurrentRequests",
+      "maxValue": 5,
+      "unit": "COUNT",
+      "scope": "PerClientIP",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 429,
+      "retryAfterHint": "PT1S",
+      "httpSignalHeader": "retry-after",
+      "evidence": "documented"
+    },
+    {
+      "id": "timeout",
+      "type": "ResponseTimeRestriction",
+      "metric": "evaluationTime",
+      "maxValue": 60,
+      "unit": "SEC",
+      "scope": "PerRequest",
+      "enforcement": "RejectRequest",
+      "hardRestriction": true,
+      "returnsStatusCode": 500,
+      "evidence": "documented"
+    }
+  ],
+  "observations": [
+    "The user manual also limits each client (User-Agent and IP address) to 60 s of processing time per 60 s and to 30 error queries per minute, with HTTP 429 and Retry-After; clients that ignore 429 can be banned temporarily. VoRD has no metric for processing time or error queries, and the fork would read a quota or rate with a window as a request count, so they are not described. They are written up as candidates for VoRD in the VoRD repository's notes/limits-not-expressible.md.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the service description is 20.8 MB of N-Quads (the full VoID statistics: 70,032 void:triples, 67,897 property partitions). Directly it took 37 s; through the proxy, a minute earlier, the endpoint's gateway answered 504 'upstream request timeout' after 65 s. Comunica fetches it at the start of every run that uses the endpoint, unless its source is typed.",
+    "Phase 0 (2026-11-27, from the VM, results/phase0-2026-11-27): the description's sd:endpoint is http://query.wikidata.org/bigdata/namespace/wdq/sparql (Blazegraph's path) on a blank node, so in the wild Comunica sends its queries there. The proxy maps that path to the member too (endpointAliases), so the queries go through the proxy, to https://query.wikidata.org/sparql."
+  ],
+  "sources": [
+    {
+      "source": "Wikidata Query Service user manual, query limits",
+      "retrieved": "2026-11-20",
+      "url": "https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual#Query_limits"
+    },
+    {
+      "source": "Wikimedia User-Agent policy",
+      "retrieved": "2026-11-20",
+      "url": "https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy"
+    }
+  ]
+}

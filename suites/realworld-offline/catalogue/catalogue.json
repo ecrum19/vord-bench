@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "description": "The fixture catalogue of the offline check of the realworld suite: the same format as the SIB catalogue, over three local Oxigraph stores and one address where nothing listens."
+  },
+  "data": {
+    "http://example.org/fixture/core-join": {
+      "query": "PREFIX up: <http://example.org/up#>\nPREFIX rh: <http://example.org/rh#>\nPREFIX ex: <http://example.org/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein ?mnemonic ?equation WHERE {\n  ?protein a up:Protein ;\n    up:mnemonic ?mnemonic ;\n    up:catalyzes ?reaction .\n  SERVICE <http://127.0.0.1:7912/query> {\n    ?reaction rh:equation ?equation .\n  }\n}",
+      "description": "Proteins and the equations of the reactions they catalyze (a join with one SERVICE clause).",
+      "federatesWith": [
+        "http://127.0.0.1:7911/query",
+        "http://127.0.0.1:7912/query"
+      ],
+      "target": "http://127.0.0.1:7911/query",
+      "status": "working"
+    },
+    "http://example.org/fixture/core-optional": {
+      "query": "PREFIX up: <http://example.org/up#>\nPREFIX rh: <http://example.org/rh#>\nPREFIX ex: <http://example.org/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein ?kind ?equation ?label WHERE {\n  VALUES ?organism { ex:human }\n  ?protein up:organism ?organism ;\n    up:mnemonic ?mnemonic .\n  BIND(\"protein\" AS ?kind)\n  OPTIONAL {\n    ?protein up:catalyzes ?reaction .\n    SERVICE <http://127.0.0.1:7912/query> {\n      ?reaction rh:equation ?equation ;\n        rh:chebi ?chebi .\n    }\n    SERVICE <http://127.0.0.1:7913/query> {\n      ?chebi rdfs:label ?label .\n    }\n  }\n  FILTER(STRSTARTS(?mnemonic, \"P\"))\n}",
+      "description": "Human proteins with, optionally, their reactions and the names of their compounds: VALUES, BIND, FILTER and two SERVICE clauses inside OPTIONAL. Without SERVICE, the names endpoint's own mnemonic of P1 adds a row (differs).",
+      "federatesWith": [
+        "http://127.0.0.1:7911/query",
+        "http://127.0.0.1:7912/query",
+        "http://127.0.0.1:7913/query"
+      ],
+      "target": "http://127.0.0.1:7911/query",
+      "status": "working"
+    },
+    "http://example.org/fixture/core-limit": {
+      "query": "PREFIX up: <http://example.org/up#>\nPREFIX rh: <http://example.org/rh#>\nPREFIX ex: <http://example.org/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein ?equation WHERE {\n  {\n    SELECT ?protein ?reaction WHERE {\n      ?protein up:catalyzes ?reaction .\n    }\n    LIMIT 2\n  }\n  SERVICE <http://127.0.0.1:7912/query> {\n    ?reaction rh:equation ?equation .\n  }\n}",
+      "description": "Two catalyzed reactions, from a subquery with LIMIT and without ORDER BY: several answers are correct.",
+      "federatesWith": [
+        "http://127.0.0.1:7911/query",
+        "http://127.0.0.1:7912/query"
+      ],
+      "target": "http://127.0.0.1:7911/query",
+      "status": "working"
+    },
+    "http://example.org/fixture/empty": {
+      "query": "PREFIX up: <http://example.org/up#>\nPREFIX rh: <http://example.org/rh#>\nPREFIX ex: <http://example.org/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein WHERE {\n  ?protein up:catalyzes ?reaction .\n  SERVICE <http://127.0.0.1:7912/query> {\n    ?reaction rh:equation \"no such equation\" .\n  }\n}",
+      "description": "An equation that does not exist: 0 rows.",
+      "federatesWith": [
+        "http://127.0.0.1:7911/query",
+        "http://127.0.0.1:7912/query"
+      ],
+      "target": "http://127.0.0.1:7911/query",
+      "status": "needs-manual-fix"
+    },
+    "http://example.org/fixture/rescue-dead": {
+      "query": "PREFIX up: <http://example.org/up#>\nPREFIX rh: <http://example.org/rh#>\nPREFIX ex: <http://example.org/>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nSELECT ?protein ?x WHERE {\n  ?protein a up:Protein .\n  SERVICE <http://127.0.0.1:7919/query> {\n    ?protein ex:p ?x .\n  }\n}",
+      "description": "A SERVICE endpoint that does not answer: fails in every set-up.",
+      "federatesWith": [
+        "http://127.0.0.1:7911/query",
+        "http://127.0.0.1:7919/query"
+      ],
+      "target": "http://127.0.0.1:7911/query",
+      "status": "needs-manual-fix"
+    }
+  }
+}

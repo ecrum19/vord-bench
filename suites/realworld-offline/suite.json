@@ -1,0 +1,65 @@
+{
+  "name": "realworld-offline",
+  "description": "The offline check of the realworld suite: the same campaign machinery (set-ups, engines, references, cool-downs, limits, campaign directory) on five fixture queries over three local Oxigraph stores, so that everything can be tested without a request to a public endpoint. Set it up with suites/realworld-offline/setup.sh, and run the check with suites/realworld-offline/check.mjs.",
+  "size": "small",
+  "campaign": true,
+  "comunicaDir": "../comunica-vord-ed710f35f1",
+  "comunicaCommit": "ed710f35f160ff94935cefd05e8c772820d2d469",
+  "proxy": {
+    "baseUrl": "http://localhost",
+    "adminUrl": "http://localhost:3289",
+    "endpointsFile": "suites/realworld-offline/endpoints.json",
+    "managed": true
+  },
+  "queries": {
+    "reader": "catalogue",
+    "lockFile": "suites/realworld-offline/catalogue.lock.json"
+  },
+  "sources": { "strategy": "setups" },
+  "groundTruth": { "strategy": "reference" },
+  "profiles": [ "real" ],
+  "baselineEngine": "B-backoff",
+  "contact": {
+    "file": "suites/realworld-offline/contact.json",
+    "example": "suites/realworld/contact.example.json"
+  },
+  "engineContext": {
+    "@comunica/bus-http:http-retry-count": 5
+  },
+  "defaultPreset": "full",
+  "presetDefaults": {
+    "setups": [ "endpoint-side", "client-service", "client-no-service" ],
+    "engines": [ "B-backoff", "D-vord-full" ],
+    "sets": [ "core", "empty", "rescue" ],
+    "replications": 1,
+    "timeouts": {
+      "endpoint-side": 60000,
+      "client-service": 60000,
+      "client-no-service": null
+    },
+    "slowQuery": { "endpointSideSeconds": 60, "timeoutMs": 120000 },
+    "maxRequests": {
+      "client-service": 2000,
+      "client-no-service": 5000
+    },
+    "stallMs": 60000,
+    "cooldowns": {
+      "defaultMs": 100,
+      "hosts": { "127.0.0.1:7911": 200 }
+    },
+    "referenceTimeoutMs": 60000,
+    "seed": 1,
+    "saveAnswers": true,
+    "trace": true,
+    "pauseMs": 0
+  },
+  "presets": {
+    "full": {
+      "description": "Everything, as the realworld suite's full preset: the three set-ups with both engines, on all fixture queries."
+    },
+    "no-service": {
+      "description": "Only client-side federation without SERVICE, with both engines.",
+      "setups": [ "client-no-service" ]
+    }
+  }
+}
